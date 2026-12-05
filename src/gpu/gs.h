@@ -7,6 +7,7 @@
 #include "gpu.h"
 #include "emotion.h"
 #include "ps2-hw.h"
+#include "hires-layout.h"
 #include <stdint.h>
 #include <string.h>
 
@@ -264,5 +265,24 @@ void Prim_FlushBatch(void);
 
 /* ── gs-cmd.c ────────────────────────────────────────────────────── */
 void gs_process_dma_block(uint32_t *data_ptr, uint32_t word_count);
+
+/* ── gs-hires.c ──────────────────────────────────────────────────── */
+extern struct hires_tracker gs_hires;
+extern int gs_hires_active;
+extern int gs_hires_dirty_route;
+extern int gs_hires_ox_sub, gs_hires_oy_sub;
+extern int gs_hires_sx_fp4, gs_hires_sy_fp4;
+
+void gs_hires_init(void);
+void gs_hires_bind_1x(void);
+void gs_hires_on_draw_area(void);
+void gs_hires_on_display_start(int x, int y);
+void gs_hires_route_draw(void);
+void gs_hires_on_vram_write(int x, int y, int w, int h);
+void gs_hires_on_fill_vram(int x, int y, int w, int h, uint32_t r, uint32_t g, uint32_t b);
+void gs_hires_sync_before_vram_read(int x, int y, int w, int h);
+int  gs_hires_find_scanout_slot(int disp_x, int disp_y, int disp_w, int disp_h);
+void gs_hires_invalidate_bank(unsigned base);
+void gs_hires_blit_slot_to_bank(const struct hires_slot *s, unsigned dst_base, unsigned dst_stride);
 
 #endif /* EMOTION_GS_H */

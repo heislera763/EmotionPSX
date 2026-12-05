@@ -236,6 +236,7 @@ void gs_tex_resolve(int tex_format, int page_x, int page_y, gs_tex_binding_t *ou
 
     /* 15BPP direct color samples CT16S VRAM directly at block 0. */
     if (tex_format >= 2) {
+        gs_hires_sync_before_vram_read(page_x, page_y, 256, 256);
         e->valid = 1;
         e->is_csm2 = 0;
         e->tbp0 = 0;

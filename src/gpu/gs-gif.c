@@ -111,6 +111,10 @@ void gs_set_mask_bit(int set, int check)
 
 void gs_clear_vram(int clip_x1, int clip_y1, int clip_x2, int clip_y2)
 {
+    gs_hires_bind_1x();
+    hires_tracker_invalidate_all(&gs_hires);
+    if (gs_hires_enabled)
+        gs_hires_dirty_route = 1;
     Prim_FlushBatch();
     Push_GIF_Tag(GIF_TAG_LO(5, 1, 0, 0, 0, 1), GIF_REG_AD);
     Push_GIF_Data(GS_SET_SCISSOR(0, PSX_VRAM_WIDTH - 1, 0, PSX_VRAM_HEIGHT - 1),
@@ -226,6 +230,7 @@ void GPU_Init(void)
     *GS_REG_DISPFB2 = dispfb;
 
     gs_tex_init();
+    gs_hires_init();
     gs_setup_environment();
     gs_clear_vram(draw_clip_x1, draw_clip_y1, draw_clip_x2, draw_clip_y2);
 }

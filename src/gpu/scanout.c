@@ -319,6 +319,49 @@ static unsigned reserve_back_buffer(unsigned bank_size)
     return front && front < GS_BANK_SPLIT ? GS_BANK_SPLIT : GS_BANK_SPLIT - bank_size;
 }
 
+int scanout_front_bank(void)
+{
+    const int enabled = DIntr();
+    const unsigned fbp = pending_circuits ? (unsigned)(pending_fb & 0x1ffu) : presented_base;
+    if (enabled) EIntr();
+    const unsigned bank0_fbp = (GS_BANK_SPLIT - GS_PACKED_BYTES / 2u) / 8192u;
+    const unsigned bank1_fbp = GS_BANK_SPLIT / 8192u;
+    if (fbp == bank0_fbp) return 0;
+    if (fbp == bank1_fbp) return 1;
+    return -1;
+}
+
+void scanout_set_hires_geometry(unsigned width, unsigned height)
+{
+    if (!width || !height)
+        return;
+#if (defined(GAME_OUTPUT_480P) && GAME_OUTPUT_480P) || (defined(GAME_OSD) && GAME_OSD)
+    int repeat_x, dx, out_h, dy;
+    if (SCANOUT_IS_480P()) {
+        repeat_x = (int)(1440u / width);
+        if (repeat_x < 1) repeat_x = 1;
+        dx = 232 + (1440 - (int)width * repeat_x) / 2;
+        out_h = height > 480u ? 480 : (int)height;
+        dy = 35 + (480 - out_h) / 2;
+    } else {
+        repeat_x = (int)((2560u + width / 2u) / width);
+        if (repeat_x < 1) repeat_x = 1;
+        dx = 650 + (2560 - (int)width * repeat_x) / 2;
+        out_h = height > 480u ? 480 : (int)height;
+        dy = disp_range_y1 * 2 + 18;
+    }
+#else
+    int repeat_x = (int)((2560u + width / 2u) / width);
+    if (repeat_x < 1) repeat_x = 1;
+    int dx = 650 + (2560 - (int)width * repeat_x) / 2;
+    int out_h = height > 480u ? 480 : (int)height;
+    int dy = disp_range_y1 * 2 + 18;
+#endif
+    /* repeat_y = 1 (MAGV=0): true 480-line hi-res output without vertical doubling. */
+    scanout_set_geometry(GS_SET_DISPLAY(dx, dy, repeat_x - 1, 0,
+                                        (int)width * repeat_x - 1, out_h - 1));
+}
+
 void mirror_packed_vram_rect(int x, int y, int width, int height, unsigned color, int band_y)
 {
     /* Mask-tested or field-dependent draws need the renderer's prior pixels. */
@@ -477,7 +520,38 @@ static void present_buffered_scanout(void)
     }
 
     Prim_FlushBatch();
+
+    /* Direct zero-copy presentation when an active 2x hi-res slot matches this display rect. */
+    int hr_slot = gs_hires_find_scanout_slot((int)x, (int)y, (int)width, height);
+    if (hr_slot >= 0) {
+        const struct hires_slot *s = &gs_hires.slots[hr_slot];
+        Tex_Cache_ReserveScanout(GS_PACKED_BYTES);
+        unsigned present_base = s->base;
+#if GAME_OSD
+        if (osd_state.active) {
+            unsigned other_base = gs_hires.slots[hr_slot ^ 1].base;
+            gs_hires_invalidate_bank(other_base);
+            gs_hires_blit_slot_to_bank(s, other_base, s->stride);
+            present_base = other_base;
+        }
+#endif
+#if GAME_FPS_HUD || GAME_OSD
+        draw_hud_rgb15(present_base, s->stride, (unsigned)s->out_w, (unsigned)s->out_h);
+#endif
+#if GAME_OSD
+        draw_osd_rgb15(present_base, s->stride, (unsigned)s->out_w, (unsigned)s->out_h);
+#endif
+        scanout_set_hires_geometry((unsigned)s->out_w, (unsigned)s->out_h);
+        fence_display_copy();
+        queue_display_buffer(GS_SET_DISPFB(present_base / 8192u, s->stride / 64u, PSX_VRAM_PSM, 0, 0),
+                             2, GS_PACKED_BYTES / 2);
+        ++buffered_scanouts;
+        return;
+    }
+
+    gs_update_display();
     const unsigned base = reserve_back_buffer(GS_PACKED_BYTES / 2);
+    gs_hires_invalidate_bank(base);
 #if GAME_OUTPUT_480P || GAME_OSD
     if (SCANOUT_IS_480P() && (width != output_width || SCANOUT_FILTER_SMOOTH()))
         scale_display_rect(x, y, width, height, base, output_width);
@@ -605,8 +679,15 @@ void present_packed_scanout(void)
     unsigned stride = (row_words + 63) & ~63u;
     unsigned footprint = stride * ((rows + 63) & ~63u) * sizeof *pixels;
     Prim_FlushBatch();
+    gs_update_display();
     const unsigned bank_size = footprint > GS_PACKED_BYTES / 2 ? GS_LARGE_BANK : GS_PACKED_BYTES / 2;
     const unsigned base = reserve_back_buffer(bank_size);
+    if (bank_size > GS_PACKED_BYTES / 2) {
+        gs_hires_bind_1x();
+        hires_tracker_invalidate_all(&gs_hires);
+    } else {
+        gs_hires_invalidate_bank(base);
+    }
     packed_active = 1;
     Flush_GIF_Sync();
     unsigned chain_qwc = ps2_gif_upload_ct16(packet, pixels, row_words, rows, base / 4, stride);

@@ -122,9 +122,11 @@ static void finish_vram_upload(void)
 {
     if (wrapped_upload) {
         flush_wrapped_upload();
+        gs_hires_on_vram_write(vram_tx_x, vram_tx_y, vram_tx_w, vram_tx_h);
         return;
     }
     gs_vram_flush_writes();
+    gs_hires_on_vram_write(vram_tx_x, vram_tx_y, vram_tx_w, vram_tx_h);
 }
 
 static unsigned write_vram_block(const uint32_t *data, unsigned available)
@@ -337,7 +339,10 @@ void GPU_WriteGP0(uint32_t data)
             cache_e3 = data;
             draw_clip_x1 = (int)(data & 0x3FFu);
             draw_clip_y1 = (int)((data >> 10) & 0x3FFu);
-            gs_set_scissor(draw_clip_x1, draw_clip_y1, draw_clip_x2, draw_clip_y2);
+            if (gs_hires_enabled)
+                gs_hires_on_draw_area();
+            else
+                gs_set_scissor(draw_clip_x1, draw_clip_y1, draw_clip_x2, draw_clip_y2);
         }
         break;
     case 0xE4:
@@ -346,7 +351,10 @@ void GPU_WriteGP0(uint32_t data)
             cache_e4 = data;
             draw_clip_x2 = (int)(data & 0x3FFu);
             draw_clip_y2 = (int)((data >> 10) & 0x3FFu);
-            gs_set_scissor(draw_clip_x1, draw_clip_y1, draw_clip_x2, draw_clip_y2);
+            if (gs_hires_enabled)
+                gs_hires_on_draw_area();
+            else
+                gs_set_scissor(draw_clip_x1, draw_clip_y1, draw_clip_x2, draw_clip_y2);
         }
         break;
     case 0xE5:
@@ -395,6 +403,8 @@ void GPU_WriteGP1(uint32_t data)
     case 0x00: /* Reset GPU */
         clear_param_cache();
         gs_clear_clut_cache();
+        gs_hires_bind_1x();
+        gs_hires_init();
         gpu_stat = 0x14802000u | (gs_vram_read_active() ? (1u << 27) : 0u);
         Timer_RefreshDividerCache();
         Timer_SetHorizontalRange(0x200, 0xC00);
@@ -448,6 +458,7 @@ void GPU_WriteGP1(uint32_t data)
             cache_gp1_05 = data;
             display_start_x = (int)(data & 0x3FFu);
             display_start_y = (int)((data >> 10) & 0x1FFu);
+            gs_hires_on_display_start(display_start_x, display_start_y);
         }
         break;
     case 0x06: /* Horizontal Display Range */
@@ -462,6 +473,7 @@ void GPU_WriteGP1(uint32_t data)
             cache_gp1_07 = data;
             disp_range_y1 = (int)(data & 0x3FFu);
             disp_range_y2 = (int)((data >> 10) & 0x3FFu);
+            gs_hires_on_draw_area();
             gs_update_display();
         }
         break;
@@ -471,6 +483,7 @@ void GPU_WriteGP1(uint32_t data)
                    ((data & 0x3Fu) << 17) | ((data & 0x40u) << 10);
         if (mode_bits != cache_gp1_08) {
             cache_gp1_08 = mode_bits;
+            gs_hires_on_draw_area();
             gs_update_display();
             Timer_RefreshDividerCache();
         }

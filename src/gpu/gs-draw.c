@@ -237,6 +237,15 @@ static inline uint64_t pack_psx_xyz(uint32_t xy, int32_t ox, int32_t oy)
     return (uint64_t)(gx & 0xFFFFu) | ((uint64_t)(gy & 0xFFFFu) << 16);
 }
 
+static inline uint64_t pack_hires_xyz(uint32_t xy, int32_t ox_rel, int32_t oy_rel,
+                                      int32_t sx_fp4, int32_t sy_fp4)
+{
+    int32_t px = ((int32_t)(xy << 21) >> 21) + ox_rel;
+    int32_t py = ((int32_t)(xy << 5) >> 21) + oy_rel;
+    return (uint64_t)hires_coord_fp4(px, sx_fp4) |
+           ((uint64_t)hires_coord_fp4(py, sy_fp4) << 16);
+}
+
 static inline uint64_t pack_psx_rgbaq_tex(uint32_t c)
 {
     return (uint64_t)(c & 0xFFFFFFu) | 0x3F80000080000000ULL;
@@ -506,6 +515,159 @@ static __attribute__((noinline, cold)) void emit_polygon_direct15(
     gs_batch.reg_ptr = dst;
 }
 
+static __attribute__((noinline, cold)) void emit_polygon_hires(
+    const uint32_t *psx_cmd, int is_textured, int is_csm2, int is_quad, int is_shaded)
+{
+    const int32_t ox_rel = draw_offset_x - gs_hires_ox_sub;
+    const int32_t oy_rel = draw_offset_y - gs_hires_oy_sub;
+    const int32_t sxf = gs_hires_sx_fp4;
+    const int32_t syf = gs_hires_sy_fp4;
+    uint64_t *dst = gs_batch.reg_ptr;
+
+    if (!is_textured) {
+        if (!is_quad) {
+            if (!is_shaded) {
+                dst[0] = pack_psx_rgbaq_flat(psx_cmd[0]);
+                dst[1] = pack_hires_xyz(psx_cmd[1], ox_rel, oy_rel, sxf, syf);
+                dst[2] = pack_hires_xyz(psx_cmd[2], ox_rel, oy_rel, sxf, syf);
+                dst[3] = pack_hires_xyz(psx_cmd[3], ox_rel, oy_rel, sxf, syf);
+                dst += 4;
+            } else {
+                dst[0] = pack_psx_rgbaq_flat(psx_cmd[0]);
+                dst[1] = pack_hires_xyz(psx_cmd[1], ox_rel, oy_rel, sxf, syf);
+                dst[2] = pack_psx_rgbaq_flat(psx_cmd[2]);
+                dst[3] = pack_hires_xyz(psx_cmd[3], ox_rel, oy_rel, sxf, syf);
+                dst[4] = pack_psx_rgbaq_flat(psx_cmd[4]);
+                dst[5] = pack_hires_xyz(psx_cmd[5], ox_rel, oy_rel, sxf, syf);
+                dst += 6;
+            }
+        } else {
+            if (!is_shaded) {
+                dst[0] = pack_psx_rgbaq_flat(psx_cmd[0]);
+                dst[1] = pack_hires_xyz(psx_cmd[1], ox_rel, oy_rel, sxf, syf);
+                dst[2] = pack_hires_xyz(psx_cmd[2], ox_rel, oy_rel, sxf, syf);
+                dst[3] = pack_hires_xyz(psx_cmd[3], ox_rel, oy_rel, sxf, syf);
+                dst[4] = pack_hires_xyz(psx_cmd[4], ox_rel, oy_rel, sxf, syf);
+                dst += 5;
+            } else {
+                dst[0] = pack_psx_rgbaq_flat(psx_cmd[0]);
+                dst[1] = pack_hires_xyz(psx_cmd[1], ox_rel, oy_rel, sxf, syf);
+                dst[2] = pack_psx_rgbaq_flat(psx_cmd[2]);
+                dst[3] = pack_hires_xyz(psx_cmd[3], ox_rel, oy_rel, sxf, syf);
+                dst[4] = pack_psx_rgbaq_flat(psx_cmd[4]);
+                dst[5] = pack_hires_xyz(psx_cmd[5], ox_rel, oy_rel, sxf, syf);
+                dst[6] = pack_psx_rgbaq_flat(psx_cmd[6]);
+                dst[7] = pack_hires_xyz(psx_cmd[7], ox_rel, oy_rel, sxf, syf);
+                dst += 8;
+            }
+        }
+    } else if (is_csm2) {
+        if (!is_quad) {
+            if (!is_shaded) {
+                dst[0] = pack_psx_rgbaq_tex(psx_cmd[0]);
+                dst[1] = pack_psx_uv(psx_cmd[2]);
+                dst[2] = pack_hires_xyz(psx_cmd[1], ox_rel, oy_rel, sxf, syf);
+                dst[3] = pack_psx_uv(psx_cmd[4]);
+                dst[4] = pack_hires_xyz(psx_cmd[3], ox_rel, oy_rel, sxf, syf);
+                dst[5] = pack_psx_uv(psx_cmd[6]);
+                dst[6] = pack_hires_xyz(psx_cmd[5], ox_rel, oy_rel, sxf, syf);
+                dst += 7;
+            } else {
+                dst[0] = pack_psx_uv(psx_cmd[2]);
+                dst[1] = pack_psx_rgbaq_tex(psx_cmd[0]);
+                dst[2] = pack_hires_xyz(psx_cmd[1], ox_rel, oy_rel, sxf, syf);
+                dst[3] = pack_psx_uv(psx_cmd[5]);
+                dst[4] = pack_psx_rgbaq_tex(psx_cmd[3]);
+                dst[5] = pack_hires_xyz(psx_cmd[4], ox_rel, oy_rel, sxf, syf);
+                dst[6] = pack_psx_uv(psx_cmd[8]);
+                dst[7] = pack_psx_rgbaq_tex(psx_cmd[6]);
+                dst[8] = pack_hires_xyz(psx_cmd[7], ox_rel, oy_rel, sxf, syf);
+                dst += 9;
+            }
+        } else {
+            if (!is_shaded) {
+                dst[0] = pack_psx_rgbaq_tex(psx_cmd[0]);
+                dst[1] = pack_psx_uv(psx_cmd[2]);
+                dst[2] = pack_hires_xyz(psx_cmd[1], ox_rel, oy_rel, sxf, syf);
+                dst[3] = pack_psx_uv(psx_cmd[4]);
+                dst[4] = pack_hires_xyz(psx_cmd[3], ox_rel, oy_rel, sxf, syf);
+                dst[5] = pack_psx_uv(psx_cmd[6]);
+                dst[6] = pack_hires_xyz(psx_cmd[5], ox_rel, oy_rel, sxf, syf);
+                dst[7] = pack_psx_uv(psx_cmd[8]);
+                dst[8] = pack_hires_xyz(psx_cmd[7], ox_rel, oy_rel, sxf, syf);
+                dst += 9;
+            } else {
+                dst[0]  = pack_psx_uv(psx_cmd[2]);
+                dst[1]  = pack_psx_rgbaq_tex(psx_cmd[0]);
+                dst[2]  = pack_hires_xyz(psx_cmd[1], ox_rel, oy_rel, sxf, syf);
+                dst[3]  = pack_psx_uv(psx_cmd[5]);
+                dst[4]  = pack_psx_rgbaq_tex(psx_cmd[3]);
+                dst[5]  = pack_hires_xyz(psx_cmd[4], ox_rel, oy_rel, sxf, syf);
+                dst[6]  = pack_psx_uv(psx_cmd[8]);
+                dst[7]  = pack_psx_rgbaq_tex(psx_cmd[6]);
+                dst[8]  = pack_hires_xyz(psx_cmd[7], ox_rel, oy_rel, sxf, syf);
+                dst[9]  = pack_psx_uv(psx_cmd[11]);
+                dst[10] = pack_psx_rgbaq_tex(psx_cmd[9]);
+                dst[11] = pack_hires_xyz(psx_cmd[10], ox_rel, oy_rel, sxf, syf);
+                dst += 12;
+            }
+        }
+    } else {
+        if (!is_quad) {
+            if (!is_shaded) {
+                dst[0] = pack_psx_rgbaq_tex(psx_cmd[0]);
+                dst[1] = pack_direct_uv(psx_cmd[2]);
+                dst[2] = pack_hires_xyz(psx_cmd[1], ox_rel, oy_rel, sxf, syf);
+                dst[3] = pack_direct_uv(psx_cmd[4]);
+                dst[4] = pack_hires_xyz(psx_cmd[3], ox_rel, oy_rel, sxf, syf);
+                dst[5] = pack_direct_uv(psx_cmd[6]);
+                dst[6] = pack_hires_xyz(psx_cmd[5], ox_rel, oy_rel, sxf, syf);
+                dst += 7;
+            } else {
+                dst[0] = pack_direct_uv(psx_cmd[2]);
+                dst[1] = pack_psx_rgbaq_tex(psx_cmd[0]);
+                dst[2] = pack_hires_xyz(psx_cmd[1], ox_rel, oy_rel, sxf, syf);
+                dst[3] = pack_direct_uv(psx_cmd[5]);
+                dst[4] = pack_psx_rgbaq_tex(psx_cmd[3]);
+                dst[5] = pack_hires_xyz(psx_cmd[4], ox_rel, oy_rel, sxf, syf);
+                dst[6] = pack_direct_uv(psx_cmd[8]);
+                dst[7] = pack_psx_rgbaq_tex(psx_cmd[6]);
+                dst[8] = pack_hires_xyz(psx_cmd[7], ox_rel, oy_rel, sxf, syf);
+                dst += 9;
+            }
+        } else {
+            if (!is_shaded) {
+                dst[0] = pack_psx_rgbaq_tex(psx_cmd[0]);
+                dst[1] = pack_direct_uv(psx_cmd[2]);
+                dst[2] = pack_hires_xyz(psx_cmd[1], ox_rel, oy_rel, sxf, syf);
+                dst[3] = pack_direct_uv(psx_cmd[4]);
+                dst[4] = pack_hires_xyz(psx_cmd[3], ox_rel, oy_rel, sxf, syf);
+                dst[5] = pack_direct_uv(psx_cmd[6]);
+                dst[6] = pack_hires_xyz(psx_cmd[5], ox_rel, oy_rel, sxf, syf);
+                dst[7] = pack_direct_uv(psx_cmd[8]);
+                dst[8] = pack_hires_xyz(psx_cmd[7], ox_rel, oy_rel, sxf, syf);
+                dst += 9;
+            } else {
+                dst[0]  = pack_direct_uv(psx_cmd[2]);
+                dst[1]  = pack_psx_rgbaq_tex(psx_cmd[0]);
+                dst[2]  = pack_hires_xyz(psx_cmd[1], ox_rel, oy_rel, sxf, syf);
+                dst[3]  = pack_direct_uv(psx_cmd[5]);
+                dst[4]  = pack_psx_rgbaq_tex(psx_cmd[3]);
+                dst[5]  = pack_hires_xyz(psx_cmd[4], ox_rel, oy_rel, sxf, syf);
+                dst[6]  = pack_direct_uv(psx_cmd[8]);
+                dst[7]  = pack_psx_rgbaq_tex(psx_cmd[6]);
+                dst[8]  = pack_hires_xyz(psx_cmd[7], ox_rel, oy_rel, sxf, syf);
+                dst[9]  = pack_direct_uv(psx_cmd[11]);
+                dst[10] = pack_psx_rgbaq_tex(psx_cmd[9]);
+                dst[11] = pack_hires_xyz(psx_cmd[10], ox_rel, oy_rel, sxf, syf);
+                dst += 12;
+            }
+        }
+    }
+    gs_batch.reg_ptr = dst;
+    gs_hires.slots[gs_hires.active_slot].dirty_1x = 1;
+}
+
 static inline void emit_polygon_inline(const uint32_t *psx_cmd, uint32_t cmd, int allow_batch)
 {
     const int is_quad       = (cmd & 0x08u) != 0;
@@ -532,6 +694,8 @@ static inline void emit_polygon_inline(const uint32_t *psx_cmd, uint32_t cmd, in
     if (is_textured) {
         if (__builtin_expect(!gs_tex_lookup_inline(tex_page_format, tex_page_x, tex_page_y, &tex), 0))
             gs_tex_resolve(tex_page_format, tex_page_x, tex_page_y, &tex);
+        if (__builtin_expect(gs_hires_enabled && !tex.is_csm2, 0))
+            gs_hires_sync_before_vram_read(tex_page_x, tex_page_y, 256, 256);
         tex_slot = tex.slot;
         was_miss = tex.was_miss;
         if (tex.is_csm2) {
@@ -548,6 +712,14 @@ static inline void emit_polygon_inline(const uint32_t *psx_cmd, uint32_t cmd, in
                          was_miss ||
                          gs_batch.reg_ptr >= gs_batch.reg_limit, 0)) {
         gs_batch_open_inline(key, kind, cmd_key, is_textured ? &tex : NULL, want_texclut);
+    }
+
+    if (__builtin_expect(gs_hires_active, 0)) {
+        emit_polygon_hires(psx_cmd, is_textured, is_textured ? tex.is_csm2 : 0, is_quad, is_shaded);
+        gs_batch.loops++;
+        if (__builtin_expect(!allow_batch, 0))
+            batch_flush_inline();
+        return;
     }
 
     const int32_t ox = draw_offset_x + 2048;
@@ -678,7 +850,8 @@ static __attribute__((noinline, cold)) void emit_sprite_st_quad(
 }
 
 static __attribute__((noinline, cold)) void emit_direct_sprite_strips(
-    int gx, int gy, int w, int h, int u, int v, uint64_t rgbaq, uint64_t prim)
+    int gx, int gy, int w, int h, int u, int v, uint64_t rgbaq, uint64_t prim,
+    int sx_fp4, int sy_fp4)
 {
     const int du = tex_flip_x ? -1 : 1;
     const int dv = tex_flip_y ? -1 : 1;
@@ -687,7 +860,7 @@ static __attribute__((noinline, cold)) void emit_direct_sprite_strips(
     const int fixed_u = (int)((tex_win_off_x & tex_win_mask_x) * 8u);
     const int mask_v = 255 & ~(int)(tex_win_mask_y * 8u);
     const int fixed_v = tex_page_y | (int)((tex_win_off_y & tex_win_mask_y) * 8u);
-    const int y1 = gy + h * 16;
+    const int y1 = gy + h * sy_fp4;
 
     for (int x = 0; x < w;) {
         int local = (u + x * du) & 255;
@@ -709,8 +882,8 @@ static __attribute__((noinline, cold)) void emit_direct_sprite_strips(
             Push_GIF_Tag(GIF_TAG_LO(1, 0, 0, 0, 0, 1), GIF_REG_AD);
             Push_GIF_Data(prim, GS_REG_PRIM);
         }
-        int x0 = gx + x * 16;
-        int x1 = x0 + cols * 16;
+        int x0 = gx + x * sx_fp4;
+        int x1 = x0 + cols * sx_fp4;
         int right = local + cols * du;
         int bottom = v + h * dv;
         emit_sprite_st_quad(x0, gy, x1, y1, local, v, right, bottom,
@@ -731,12 +904,26 @@ static __attribute__((noinline, cold)) void emit_sprite_special(
     const int is_semi_trans = (cmd_key & 4) != 0;
     const uint32_t u0_cmd = ((uv_clut & 0xFFu) + (uint32_t)tex_flip_x) & 0xFFu;
     const uint32_t v0_cmd = (uv_clut >> 8) & 0xFFu;
-    const int32_t ox = draw_offset_x + 2048;
-    const int32_t oy = draw_offset_y + 2048;
-    const int32_t gx0 = (x + ox) << 4;
-    const int32_t gy0 = (y + oy) << 4;
-    const int32_t gx1 = (x + w + ox) << 4;
-    const int32_t gy1 = (y + h + oy) << 4;
+    int32_t gx0, gy0, gx1, gy1;
+    int sx_fp4 = 16, sy_fp4 = 16;
+    if (gs_hires_active) {
+        int32_t ox_rel = draw_offset_x - gs_hires_ox_sub;
+        int32_t oy_rel = draw_offset_y - gs_hires_oy_sub;
+        sx_fp4 = gs_hires_sx_fp4;
+        sy_fp4 = gs_hires_sy_fp4;
+        gx0 = (int32_t)hires_coord_fp4(x + ox_rel, sx_fp4);
+        gy0 = (int32_t)hires_coord_fp4(y + oy_rel, sy_fp4);
+        gx1 = (int32_t)hires_coord_fp4(x + w + ox_rel, sx_fp4);
+        gy1 = (int32_t)hires_coord_fp4(y + h + oy_rel, sy_fp4);
+        gs_hires.slots[gs_hires.active_slot].dirty_1x = 1;
+    } else {
+        const int32_t ox = draw_offset_x + 2048;
+        const int32_t oy = draw_offset_y + 2048;
+        gx0 = (x + ox) << 4;
+        gy0 = (y + oy) << 4;
+        gx1 = (x + w + ox) << 4;
+        gy1 = (y + h + oy) << 4;
+    }
     const uint64_t rgbaq = pack_psx_rgbaq_tex(color);
 
     if (tex->is_csm2) {
@@ -777,7 +964,7 @@ static __attribute__((noinline, cold)) void emit_sprite_special(
         Push_GIF_Data(gs_pack_prim(tri_prim), GS_REG_PRIM);
 
         emit_direct_sprite_strips(gx0, gy0, w, h, (int)u0_cmd, (int)v0_cmd,
-                                  rgbaq, gs_pack_prim(tri_prim));
+                                  rgbaq, gs_pack_prim(tri_prim), sx_fp4, sy_fp4);
 
         gs_state.dthe = 0;
         if (is_semi_trans)
@@ -851,12 +1038,22 @@ static __attribute__((noinline)) void emit_sprite(
             gs_batch_open_inline(key, BK_SPRITE_FLAT, cmd_key, NULL, 0ULL);
         }
 
-        const int32_t ox = draw_offset_x + 2048;
-        const int32_t oy = draw_offset_y + 2048;
         uint64_t *dst = gs_batch.reg_ptr;
         dst[0] = pack_psx_rgbaq_flat(color);
-        dst[1] = GS_SET_XYZ((uint32_t)(x + ox) << 4, (uint32_t)(y + oy) << 4, 0);
-        dst[2] = GS_SET_XYZ((uint32_t)(x + w + ox) << 4, (uint32_t)(y + h + oy) << 4, 0);
+        if (__builtin_expect(gs_hires_active, 0)) {
+            int32_t ox_rel = draw_offset_x - gs_hires_ox_sub;
+            int32_t oy_rel = draw_offset_y - gs_hires_oy_sub;
+            dst[1] = GS_SET_XYZ(hires_coord_fp4(x + ox_rel, gs_hires_sx_fp4),
+                                hires_coord_fp4(y + oy_rel, gs_hires_sy_fp4), 0);
+            dst[2] = GS_SET_XYZ(hires_coord_fp4(x + w + ox_rel, gs_hires_sx_fp4),
+                                hires_coord_fp4(y + h + oy_rel, gs_hires_sy_fp4), 0);
+            gs_hires.slots[gs_hires.active_slot].dirty_1x = 1;
+        } else {
+            const int32_t ox = draw_offset_x + 2048;
+            const int32_t oy = draw_offset_y + 2048;
+            dst[1] = GS_SET_XYZ((uint32_t)(x + ox) << 4, (uint32_t)(y + oy) << 4, 0);
+            dst[2] = GS_SET_XYZ((uint32_t)(x + w + ox) << 4, (uint32_t)(y + h + oy) << 4, 0);
+        }
         gs_batch.reg_ptr = dst + 3;
         gs_batch.loops++;
         if (__builtin_expect(!allow_batch, 0))
@@ -867,6 +1064,8 @@ static __attribute__((noinline)) void emit_sprite(
     gs_tex_binding_t tex;
     if (__builtin_expect(!gs_tex_lookup_inline(tex_page_format, tex_page_x, tex_page_y, &tex), 0))
         gs_tex_resolve(tex_page_format, tex_page_x, tex_page_y, &tex);
+    if (__builtin_expect(gs_hires_enabled && !tex.is_csm2, 0))
+        gs_hires_sync_before_vram_read(tex_page_x, tex_page_y, 256, 256);
 
     uint64_t want_texclut = tex.is_csm2
         ? GS_SET_TEXCLUT(PSX_VRAM_FBW, (uv_clut >> 16) & 0x3Fu, (uv_clut >> 22) & 0x1FFu)
@@ -888,14 +1087,24 @@ static __attribute__((noinline)) void emit_sprite(
         gs_batch_open_inline(key, BK_SPRITE_TEX, cmd_key, &tex, want_texclut);
     }
 
-    const int32_t ox = draw_offset_x + 2048;
-    const int32_t oy = draw_offset_y + 2048;
     uint64_t *dst = gs_batch.reg_ptr;
     dst[0] = pack_psx_rgbaq_tex(color);
     dst[1] = GS_SET_UV(u0 << 4, v0 << 4);
-    dst[2] = GS_SET_XYZ((uint32_t)(x + ox) << 4, (uint32_t)(y + oy) << 4, 0);
     dst[3] = GS_SET_UV((u0 + (uint32_t)w) << 4, (v0 + (uint32_t)h) << 4);
-    dst[4] = GS_SET_XYZ((uint32_t)(x + w + ox) << 4, (uint32_t)(y + h + oy) << 4, 0);
+    if (__builtin_expect(gs_hires_active, 0)) {
+        int32_t ox_rel = draw_offset_x - gs_hires_ox_sub;
+        int32_t oy_rel = draw_offset_y - gs_hires_oy_sub;
+        dst[2] = GS_SET_XYZ(hires_coord_fp4(x + ox_rel, gs_hires_sx_fp4),
+                            hires_coord_fp4(y + oy_rel, gs_hires_sy_fp4), 0);
+        dst[4] = GS_SET_XYZ(hires_coord_fp4(x + w + ox_rel, gs_hires_sx_fp4),
+                            hires_coord_fp4(y + h + oy_rel, gs_hires_sy_fp4), 0);
+        gs_hires.slots[gs_hires.active_slot].dirty_1x = 1;
+    } else {
+        const int32_t ox = draw_offset_x + 2048;
+        const int32_t oy = draw_offset_y + 2048;
+        dst[2] = GS_SET_XYZ((uint32_t)(x + ox) << 4, (uint32_t)(y + oy) << 4, 0);
+        dst[4] = GS_SET_XYZ((uint32_t)(x + w + ox) << 4, (uint32_t)(y + h + oy) << 4, 0);
+    }
     gs_batch.reg_ptr = dst + 5;
     gs_batch.loops++;
     if (__builtin_expect(!allow_batch, 0))
@@ -930,6 +1139,7 @@ static __attribute__((noinline, cold)) void emit_fill_vram(
     uint32_t rgb, uint32_t xy, uint32_t wh)
 {
     batch_flush_inline();
+    gs_hires_bind_1x();
     int x = (int)(xy & 0x3F0u);
     int y = (int)((xy >> 16) & 0x1FFu);
     int w = (int)(((wh & 0x3FFu) + 15u) & ~15u);
@@ -981,6 +1191,10 @@ static __attribute__((noinline, cold)) void emit_fill_vram(
         gs_set_mask_bit(mask_set_bit, mask_check_bit);
         gs_invalidate_state();
     }
+    if (gs_hires_enabled) {
+        gs_hires_on_fill_vram(x, y, w, h, r, g, b);
+        gs_hires_dirty_route = 1;
+    }
 }
 
 /* ── Lines (GP0 0x40..0x5F) ──────────────────────────────────────── */
@@ -1025,16 +1239,30 @@ static __attribute__((noinline, cold)) void emit_line(
     }
     Push_GIF_Data(gs_pack_prim(prim_reg), GS_REG_PRIM);
 
-    const int32_t ox = draw_offset_x + 2048;
-    const int32_t oy = draw_offset_y + 2048;
-    Push_GIF_Data(pack_psx_rgbaq_flat(c0), GS_REG_RGBAQ);
-    Push_GIF_Data(GS_SET_XYZ((uint32_t)((int32_t)x0 + ox) << 4,
-                             (uint32_t)((int32_t)y0 + oy) << 4, 0),
-                  GS_REG_XYZ2);
-    Push_GIF_Data(pack_psx_rgbaq_flat(c1), GS_REG_RGBAQ);
-    Push_GIF_Data(GS_SET_XYZ((uint32_t)((int32_t)x1 + ox) << 4,
-                             (uint32_t)((int32_t)y1 + oy) << 4, 0),
-                  GS_REG_XYZ2);
+    if (gs_hires_active) {
+        int32_t ox_rel = draw_offset_x - gs_hires_ox_sub;
+        int32_t oy_rel = draw_offset_y - gs_hires_oy_sub;
+        Push_GIF_Data(pack_psx_rgbaq_flat(c0), GS_REG_RGBAQ);
+        Push_GIF_Data(GS_SET_XYZ(hires_coord_fp4((int32_t)x0 + ox_rel, gs_hires_sx_fp4),
+                                 hires_coord_fp4((int32_t)y0 + oy_rel, gs_hires_sy_fp4), 0),
+                      GS_REG_XYZ2);
+        Push_GIF_Data(pack_psx_rgbaq_flat(c1), GS_REG_RGBAQ);
+        Push_GIF_Data(GS_SET_XYZ(hires_coord_fp4((int32_t)x1 + ox_rel, gs_hires_sx_fp4),
+                                 hires_coord_fp4((int32_t)y1 + oy_rel, gs_hires_sy_fp4), 0),
+                      GS_REG_XYZ2);
+        gs_hires.slots[gs_hires.active_slot].dirty_1x = 1;
+    } else {
+        const int32_t ox = draw_offset_x + 2048;
+        const int32_t oy = draw_offset_y + 2048;
+        Push_GIF_Data(pack_psx_rgbaq_flat(c0), GS_REG_RGBAQ);
+        Push_GIF_Data(GS_SET_XYZ((uint32_t)((int32_t)x0 + ox) << 4,
+                                 (uint32_t)((int32_t)y0 + oy) << 4, 0),
+                      GS_REG_XYZ2);
+        Push_GIF_Data(pack_psx_rgbaq_flat(c1), GS_REG_RGBAQ);
+        Push_GIF_Data(GS_SET_XYZ((uint32_t)((int32_t)x1 + ox) << 4,
+                                 (uint32_t)((int32_t)y1 + oy) << 4, 0),
+                      GS_REG_XYZ2);
+    }
 }
 
 /* ── Top-Level Draw Dispatcher (1-Frame Hot Polygon Path) ────────── */
@@ -1077,6 +1305,14 @@ void gs_draw_packet(const uint32_t *packet, int allow_batch)
 {
     const uint32_t cmd = packet[0] >> 24;
 
+    if (cmd == 0x02u) {
+        emit_fill_vram(packet[0], packet[1], packet[2]);
+        return;
+    }
+
+    if (__builtin_expect(gs_hires_dirty_route, 0))
+        gs_hires_route_draw();
+
     if (__builtin_expect((cmd >= 0x20u) && (cmd & 2u), 0)) {
         int per_pixel = ((cmd & 0xE0u) != 0x40u) && ((cmd & 4u) != 0);
         if (__builtin_expect(gs_per_pixel_blend != per_pixel, 0))
@@ -1101,11 +1337,6 @@ void gs_draw_packet(const uint32_t *packet, int allow_batch)
             return;
         }
         emit_draw_dual_band(packet, cmd);
-        return;
-    }
-
-    if (cmd == 0x02u) {
-        emit_fill_vram(packet[0], packet[1], packet[2]);
         return;
     }
 

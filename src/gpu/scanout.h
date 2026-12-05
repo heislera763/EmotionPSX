@@ -63,6 +63,8 @@ void scanout_sample_frametime(uint32_t interval);
 void present_packed_scanout(void);
 int scanout_sync_start(void);
 void scanout_sync_stop(void);
+int scanout_front_bank(void);
+void scanout_set_hires_geometry(unsigned width, unsigned height);
 void Tex_Cache_ReserveScanout(unsigned bytes);
 extern unsigned packed_scanouts;
 

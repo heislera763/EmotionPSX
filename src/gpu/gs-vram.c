@@ -228,6 +228,9 @@ void gs_vram_upload_fast(uint32_t coords, uint32_t dims,
                 fast_gif_ptr += 1;
             }
         }
+        Push_GIF_Tag(GIF_TAG_LO(1, 1, 0, 0, 0, 1), GIF_REG_AD);
+        Push_GIF_Data(GS_SET_TEXFLUSH(0), GS_REG_TEXFLUSH);
+        gs_hires_on_vram_write(x, y, w, h);
         Flush_GIF();
         return;
     }
@@ -246,6 +249,7 @@ void gs_vram_upload_fast(uint32_t coords, uint32_t dims,
     }
     gs_vram_write_block(data_ptr, word_count);
     gs_vram_flush_writes();
+    gs_hires_on_vram_write(x, y, w, h);
 }
 
 /* ── VIF1 PATH2 Local->Host GS VRAM Readback ─────────────────────── */
@@ -415,6 +419,7 @@ int gs_vram_readback(int x, int y, int w, int h)
     if (!psx_vram_shadow || w <= 0 || h <= 0)
         return 0;
     Prim_FlushBatch();
+    gs_hires_sync_before_vram_read(x, y, w, h);
     if (fast_gif_ptr != gif_buf_base(current_buffer))
         Flush_GIF();
 
@@ -478,6 +483,7 @@ void gs_vram_copy(int sx, int sy, int dx, int dy, int w, int h)
         }
     }
     gs_vram_upload_shadow(dx, dy, w, h);
+    gs_hires_on_vram_write(dx, dy, w, h);
 }
 
 /* ── VRAM->CPU Read Port (GP0 C0h + GPUREAD) ─────────────────────── */

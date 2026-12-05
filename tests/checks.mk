@@ -9,7 +9,8 @@ IOP_DIR  = $(ROOT_DIR)/iop
 CHECKS = check-scheduler check-cd-fifo check-mdec-dma check-dma-lanes check-spu-clock \
 	check-iso-path check-iso-readahead check-counter-wait check-memorycard check-gte \
 	check-raster-clock check-raster-hblank check-pcm-submit check-pcm-rate check-packed-rgb \
-	check-frametime-hud check-launch-args check-osd check-dualshock check-game-cfg
+	check-frametime-hud check-launch-args check-osd check-dualshock check-game-cfg \
+	check-hires
 
 .PHONY: check
 check: $(CHECKS)
@@ -71,3 +72,6 @@ check-dualshock: $(SRC_CORE)/sio.c $(SRC_CORE)/scheduler.c $(TESTS)/check-dualsh
 
 check-game-cfg: $(SRC_PS2)/game-cfg.c $(SRC_PS2)/game-cfg.h $(SRC_PS2)/launch-args.h $(TESTS)/check-game-cfg.c
 	$(HOST_CC) -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -I$(SRC_PS2) $(filter %.c,$^) -o $@
+
+check-hires: $(SRC_GPU)/hires-layout.h $(TESTS)/check-hires.c
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -I$(SRC_GPU) $(TESTS)/check-hires.c -o $@

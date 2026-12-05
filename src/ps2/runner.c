@@ -146,7 +146,7 @@ static void capture_current_game_cfg(struct game_cfg *out)
     out->smooth_filter = scanout_filter ? 1 : 0;
     out->dither_off    = gs_dither_override ? 1 : 0;
     out->widescreen    = gte_widescreen ? 1 : 0;
-    out->hires         = 0;
+    out->hires         = gs_hires_enabled ? 1 : 0;
     out->pad_profile   = (int)SIO_GetPadProfile(0);
     out->fps_hud       = scanout_hud_enabled ? 1 : 0;
 }
@@ -161,6 +161,8 @@ static void apply_game_cfg(const struct game_cfg *cfg)
         gs_dither_override = cfg->dither_off;
     if (cfg->widescreen >= 0)
         GTE_SetWidescreen(cfg->widescreen);
+    if (cfg->hires >= 0)
+        gs_hires_enabled = cfg->hires;
     if (cfg->fps_hud >= 0)
         scanout_hud_enabled = cfg->fps_hud;
     if (cfg->pad_profile >= 0 && cfg->pad_profile <= 2) {
@@ -181,6 +183,8 @@ static void apply_launch_overrides(void)
         gs_dither_override = launch_cfg.dither_off;
     if (launch_cfg.widescreen >= 0)
         GTE_SetWidescreen(launch_cfg.widescreen);
+    if (launch_cfg.hires >= 0)
+        gs_hires_enabled = launch_cfg.hires;
     if (launch_cfg.pad_profile >= 0 && launch_cfg.pad_profile <= 2) {
         SIO_SetPadProfile(0, (enum psx_pad_profile)launch_cfg.pad_profile);
         SIO_SetPadProfile(1, (enum psx_pad_profile)launch_cfg.pad_profile);
@@ -195,6 +199,7 @@ static void load_per_game_cfg(void)
     scanout_filter      = 0;
     gs_dither_override  = GAME_DITHER_OFF;
     GTE_SetWidescreen(GAME_WIDESCREEN);
+    gs_hires_enabled    = GAME_HIRES;
     SIO_SetPadProfile(0, PSX_PAD_DUALSHOCK);
     SIO_SetPadProfile(1, PSX_PAD_DUALSHOCK);
 
@@ -1394,6 +1399,7 @@ static void run_osd_menu(void)
         ITEM_SWAP,
         ITEM_PAD,
         ITEM_VIDEO,
+        ITEM_RES,
         ITEM_ASPECT,
         ITEM_FILTER,
         ITEM_DITHER,
@@ -1433,6 +1439,8 @@ static void run_osd_menu(void)
             snprintf(v.rows[ITEM_PAD], sizeof v.rows[ITEM_PAD], "Controller: %s", pad_names[pmode]);
             snprintf(v.rows[ITEM_VIDEO], sizeof v.rows[ITEM_VIDEO], "Video Mode: %s",
                      scanout_progressive ? "480p" : "480i");
+            snprintf(v.rows[ITEM_RES], sizeof v.rows[ITEM_RES], "Resolution: %s",
+                     gs_hires_enabled ? "2x" : "1x");
             snprintf(v.rows[ITEM_ASPECT], sizeof v.rows[ITEM_ASPECT], "Aspect: %s",
                      gte_widescreen ? "16:9" : "4:3");
             snprintf(v.rows[ITEM_FILTER], sizeof v.rows[ITEM_FILTER], "Filter: %s",
@@ -1497,6 +1505,10 @@ static void run_osd_menu(void)
                 dirty = 1;
             } else if (sel == ITEM_VIDEO) {
                 scanout_set_progressive(!scanout_progressive);
+                note[0] = '\0';
+                dirty = 1;
+            } else if (sel == ITEM_RES) {
+                gpu_set_hires(!gs_hires_enabled);
                 note[0] = '\0';
                 dirty = 1;
             } else if (sel == ITEM_ASPECT) {
@@ -1706,6 +1718,10 @@ void runner_on_vblank(void)
 #endif
     if (audio_ready) SPU_FlushAudio();
     GPU_FlushSync();
+#if GAME_HOST
+    puts("EE3SNAP");
+    fflush(stdout);
+#endif
     usleep(900000);
     phase = RUN_REPORT;
 #if GAME_USB_TRACE

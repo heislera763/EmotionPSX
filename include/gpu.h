@@ -20,11 +20,13 @@
 extern uint32_t gpu_stat;
 extern volatile int gpu_pending_vblank_flush;
 extern int gs_dither_override;
+extern int gs_hires_enabled;
 
 void GPU_Init(void);
 void GPU_FlushSync(void);
 void GPU_VBlank(void);
 void gpu_set_dither_override(int force_off);
+void gpu_set_hires(int enable);
 
 void GPU_WriteGP0(uint32_t data);
 void GPU_WriteGP1(uint32_t data);
