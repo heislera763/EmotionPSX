@@ -433,52 +433,82 @@ static void add_code_range(JitRegionIR *ir, uint32_t start_pc, uint16_t words)
 /* Check if body_pc reaches latch_pc in one straight-line block (either by
  * falling directly into latch_pc or via unconditional J latch_pc) with no
  * MTC0 SR, traps, branches, or pending load delay at entry to latch_pc. */
+/* Check if body_pc reaches latch_pc in 1..4 guard/body blocks where every
+ * intermediate conditional branch skips directly to latch_pc and the final
+ * block falls into latch_pc or executes J latch_pc. Captures multi-guard PS1
+ * 3D culling loops (e.g. Z-clip -> NCLIP -> OTZ -> emit_poly -> latch). */
 static bool fall_reaches_latch(uint32_t body_pc, uint32_t latch_pc, uint32_t header_pc)
 {
-    if (body_pc == latch_pc || body_pc == header_pc || body_pc == replay_stop_pc)
-        return false;
-    int32_t dist = (int32_t)(body_pc - header_pc);
-    if (dist < -4096 || dist > 4096)
-        return false;
-    uint32_t phys = psx_backing_address(body_pc);
-    if (phys >= PSX_RAM_SIZE)
-        return false;
+    uint32_t cur_pc = body_pc;
+    unsigned total_words = 0;
+    for (int seg = 0; seg < 4 && total_words < 72; ++seg) {
+        if (cur_pc == latch_pc || cur_pc == header_pc || cur_pc == replay_stop_pc)
+            return false;
+        int32_t dist = (int32_t)(cur_pc - header_pc);
+        if (dist < -4096 || dist > 4096)
+            return false;
+        uint32_t phys = psx_backing_address(cur_pc);
+        if (phys >= PSX_RAM_SIZE)
+            return false;
 
-    static uint32_t peek_buf[JIT_FETCH_WORDS];
-    uint32_t *code = jit_fetch_code(body_pc, peek_buf);
-    if (!code)
-        return false;
+        static uint32_t peek_buf[JIT_FETCH_WORDS];
+        uint32_t *code = jit_fetch_code(cur_pc, peek_buf);
+        if (!code)
+            return false;
 
-    unsigned pending_load = 0;
-    for (unsigned i = 0; i < 48; ++i) {
-        uint32_t pc = body_pc + i * 4u;
-        if (pc == latch_pc)
-            return i > 0 && pending_load == 0;
-        if (pc == replay_stop_pc)
-            return false;
-        uint32_t w = code[i];
-        uint32_t op = psx_op(w);
-        if (op == 0x10 && psx_rs(w) == 0x04 && psx_rd(w) == PSX_COP0_SR)
-            return false;
-        if (op == 0x00 && (psx_fn(w) == 0x0C || psx_fn(w) == 0x0D ||
-                           psx_fn(w) == 0x08 || psx_fn(w) == 0x09))
-            return false;
-        if (op == 0x03 || op == 0x01 || (op >= 0x04 && op <= 0x07))
-            return false;
-        if (op == 0x02) { /* J */
-            if (psx_jtgt(pc, w) != latch_pc || pc + 4u == replay_stop_pc)
+        unsigned pending_load = 0;
+        bool next_seg = false;
+        for (unsigned i = 0; i < 64 && total_words < 72; ++i, ++total_words) {
+            uint32_t pc = cur_pc + i * 4u;
+            if (pc == latch_pc)
+                return i > 0 && pending_load == 0;
+            if (pc == replay_stop_pc)
                 return false;
-            uint32_t dw = code[i + 1];
-            if (insn_is_branch_or_jump(dw) || gpr_load_target(dw) != 0)
+            uint32_t w = code[i];
+            uint32_t op = psx_op(w);
+            if (op == 0x10 && psx_rs(w) == 0x04 && psx_rd(w) == PSX_COP0_SR)
                 return false;
-            uint32_t dop = psx_op(dw);
-            if (dop == 0x10 && psx_rs(dw) == 0x04 && psx_rd(dw) == PSX_COP0_SR)
+            if (op == 0x00 && (psx_fn(w) == 0x0C || psx_fn(w) == 0x0D ||
+                               psx_fn(w) == 0x08 || psx_fn(w) == 0x09))
                 return false;
-            if (dop == 0x00 && (psx_fn(dw) == 0x0C || psx_fn(dw) == 0x0D))
+            if (op == 0x03) /* JAL */
                 return false;
-            return true;
+            if (op == 0x02) { /* J */
+                if (psx_jtgt(pc, w) != latch_pc || pc + 4u == replay_stop_pc)
+                    return false;
+                uint32_t dw = code[i + 1];
+                if (insn_is_branch_or_jump(dw) || gpr_load_target(dw) != 0)
+                    return false;
+                uint32_t dop = psx_op(dw);
+                if (dop == 0x10 && psx_rs(dw) == 0x04 && psx_rd(dw) == PSX_COP0_SR)
+                    return false;
+                if (dop == 0x00 && (psx_fn(dw) == 0x0C || psx_fn(dw) == 0x0D))
+                    return false;
+                return true;
+            }
+            if ((op >= 0x04 && op <= 0x07) || op == 0x01) {
+                if (op == 0x01 && psx_rt(w) >= 0x10)
+                    return false;
+                uint32_t bt = pc + 4u + (uint32_t)((int32_t)psx_simm(w) << 2);
+                if (bt != latch_pc || pc + 4u == replay_stop_pc)
+                    return false;
+                uint32_t dw = code[i + 1];
+                if (insn_is_branch_or_jump(dw) || gpr_load_target(dw) != 0)
+                    return false;
+                uint32_t dop = psx_op(dw);
+                if (dop == 0x10 && psx_rs(dw) == 0x04 && psx_rd(dw) == PSX_COP0_SR)
+                    return false;
+                if (dop == 0x00 && (psx_fn(dw) == 0x0C || psx_fn(dw) == 0x0D))
+                    return false;
+                cur_pc = pc + 8u;
+                total_words += 2;
+                next_seg = true;
+                break;
+            }
+            pending_load = gpr_load_target(w);
         }
-        pending_load = gpr_load_target(w);
+        if (!next_seg)
+            return false;
     }
     return false;
 }
@@ -659,8 +689,8 @@ static bool decode_single_block(JitRegionIR *ir, uint32_t start_pc, int blk_idx,
                 ir->range_count + 2 <= JIT_MAX_RANGES &&
                 ir->num_insns + 20 < JIT_MAX_REGION_INSNS) {
                 uint32_t callee_pc = psx_jtgt(cur_pc, w);
-                uint32_t leaf_words[16];
-                int nleaf = check_inline_leaf_jal(callee_pc, leaf_words, 14);
+                uint32_t leaf_words[24];
+                int nleaf = check_inline_leaf_jal(callee_pc, leaf_words, 20);
                 if (nleaf >= 2 && ir->num_insns + (unsigned)nleaf + 2 < JIT_MAX_REGION_INSNS) {
                     /* Record caller range so far and add callee range for SMC */
                     add_code_range(ir, range_start, range_words);
@@ -972,9 +1002,9 @@ bool jit_build_region(uint32_t entry_pc, JitRegionIR *ir)
     const uint8_t  snap_gte = ir->has_gte_calls;
     const uint8_t  snap_cc = ir->has_c_calls;
 
-    /* Case A0: 3-block diamond inner loop (b0 -> {taken: b2_latch, fall: b1_body},
-     * b1_body -> b2_latch -> back-edge b0)! Keeps BOTH culled and visible polygon
-     * paths inside one compiled loop region with zero external exits! */
+    /* Case A0: Multi-guard diamond inner loop (b0 -> b1 -> ... -> b_{k-1} -> b_latch -> b0)!
+     * Every early-skip guard branches directly to b_latch while the visible-body chain falls
+     * straight through into b_latch — keeping ALL culled & visible paths inside one compiled loop! */
     if (b0->exit_load_reg == 0 &&
         b0->term_kind == IR_TERM_BRANCH &&
         !(b0->branch_op == 0x01 && b0->branch_rt >= 0x10) &&
@@ -984,30 +1014,56 @@ bool jit_build_region(uint32_t entry_pc, JitRegionIR *ir)
         target_loops_back_to(b0->target_pc, entry_pc) &&
         fall_reaches_latch(b0->fall_pc, b0->target_pc, entry_pc)) {
         uint32_t latch_pc = b0->target_pc;
-        if (decode_single_block(ir, b0->fall_pc, 1, false, latch_pc)) {
-            IrBlock *b1 = &ir->blocks[1];
-            bool b1_ok = !ir->has_mtc0_sr && b1->exit_load_reg == 0 &&
-                         ((b1->term_kind == IR_TERM_FALL && b1->fall_pc == latch_pc) ||
-                          (b1->term_kind == IR_TERM_JUMP && b1->branch_op == 0x02 &&
-                           b1->target_pc == latch_pc));
-            if (b1_ok && decode_single_block(ir, latch_pc, 2, false, 0)) {
-                IrBlock *b2 = &ir->blocks[2];
-                if (!ir->has_mtc0_sr && b2->exit_load_reg == 0 && b2->target_pc == entry_pc &&
-                    ((b2->term_kind == IR_TERM_BRANCH && !(b2->branch_op == 0x01 && b2->branch_rt >= 0x10)) ||
-                     (b2->term_kind == IR_TERM_JUMP && b2->branch_op == 0x02))) {
-                    ir->num_blocks = 3;
-                    b0->fall_blk = 1;
-                    b0->taken_blk = 2;
-                    if (b1->term_kind == IR_TERM_FALL) b1->fall_blk = 2;
-                    else b1->taken_blk = 2;
-                    b2->is_merge = 1;
-                    b2->taken_blk = 0;
-                    b2->is_back_edge = 1;
-                    b0->is_loop_header = 1;
-                    ir->is_loop = 1;
-                    ir->isc_skip = (!ir->has_mtc0_sr && !(cpu.cop0[PSX_COP0_SR] & (1u << 16))) ? 1 : 0;
-                    return true;
+        uint32_t next_pc = b0->fall_pc;
+        int idx = 1;
+        bool reached_latch = false;
+
+        while (idx <= 4 && ir->num_insns < 120) {
+            if (!decode_single_block(ir, next_pc, idx, false, latch_pc))
+                break;
+            IrBlock *bi = &ir->blocks[idx];
+            if (ir->has_mtc0_sr || bi->exit_load_reg != 0)
+                break;
+            if ((bi->term_kind == IR_TERM_FALL && bi->fall_pc == latch_pc) ||
+                (bi->term_kind == IR_TERM_JUMP && bi->branch_op == 0x02 &&
+                 bi->target_pc == latch_pc)) {
+                reached_latch = true;
+                ++idx;
+                break;
+            }
+            if (bi->term_kind == IR_TERM_BRANCH &&
+                !(bi->branch_op == 0x01 && bi->branch_rt >= 0x10) &&
+                bi->target_pc == latch_pc &&
+                bi->fall_pc != latch_pc && bi->fall_pc != entry_pc &&
+                bi->fall_pc != replay_stop_pc) {
+                next_pc = bi->fall_pc;
+                ++idx;
+                continue;
+            }
+            break;
+        }
+
+        if (reached_latch && idx < JIT_MAX_REGION_BLKS &&
+            decode_single_block(ir, latch_pc, idx, false, 0)) {
+            IrBlock *bl = &ir->blocks[idx];
+            if (!ir->has_mtc0_sr && bl->exit_load_reg == 0 && bl->target_pc == entry_pc &&
+                ((bl->term_kind == IR_TERM_BRANCH && !(bl->branch_op == 0x01 && bl->branch_rt >= 0x10)) ||
+                 (bl->term_kind == IR_TERM_JUMP && bl->branch_op == 0x02))) {
+                ir->num_blocks = (uint16_t)(idx + 1);
+                for (int g = 0; g < idx - 1; ++g) {
+                    ir->blocks[g].fall_blk = (int8_t)(g + 1);
+                    ir->blocks[g].taken_blk = (int8_t)idx;
                 }
+                IrBlock *body = &ir->blocks[idx - 1];
+                if (body->term_kind == IR_TERM_FALL) body->fall_blk = (int8_t)idx;
+                else body->taken_blk = (int8_t)idx;
+                bl->is_merge = 1;
+                bl->taken_blk = 0;
+                bl->is_back_edge = 1;
+                b0->is_loop_header = 1;
+                ir->is_loop = 1;
+                ir->isc_skip = (!ir->has_mtc0_sr && !(cpu.cop0[PSX_COP0_SR] & (1u << 16))) ? 1 : 0;
+                return true;
             }
         }
         /* Roll back partial diamond decode cleanly before trying 2-block loop */

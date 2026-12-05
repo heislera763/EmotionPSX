@@ -2088,16 +2088,19 @@ uint32_t *jit_emit_region(JitRegionIR *ir)
     ctx.loop_body_label = code_ptr;
 
     /* 3. Emit each basic block in the region */
+    const bool is_diamond = (ir->num_blocks >= 3 && ir->blocks[ir->num_blocks - 1].is_merge);
     uint16_t accum_cycles = 0;
     for (unsigned bi = 0; bi < ir->num_blocks; ++bi) {
         const IrBlock *blk = &ir->blocks[bi];
         ctx.block_labels[bi] = code_ptr;
-        if (blk->is_merge) {
-            /* Diamond merge latch: b0->b2 paid 0, b0->b1->b2 paid b1->cycle_count,
-             * so BOTH incoming paths arrive with exactly b0->cycle_count unpaid! */
-            ctx.cu2_checked = 0;
-            accum_cycles = ir->blocks[0].cycle_count;
-            ctx.cur_blk_accum_cycles = accum_cycles;
+        if (is_diamond) {
+            /* In a multi-guard diamond loop, every guard/body block deducts its own
+             * cycle_count before transferring to the next block or merge latch, so
+             * every block starts with exactly 0 unpaid cycles on all paths! */
+            if (blk->is_merge)
+                ctx.cu2_checked = 0;
+            accum_cycles = 0;
+            ctx.cur_blk_accum_cycles = 0;
         } else {
             ctx.cur_blk_accum_cycles = (bi == 0 || ir->blocks[bi - 1].fall_blk == (int)bi ||
                                         ir->blocks[bi - 1].taken_blk == (int)bi)
@@ -2302,7 +2305,10 @@ uint32_t *jit_emit_region(JitRegionIR *ir)
             emit(ee_j((uintptr_t)ctx.loop_body_label));
             emit(ee_nop());
         } else if (blk->taken_blk > (int)bi && blk->fall_blk == (int)bi + 1) {
-            /* Diamond forward branch inside loop: taken -> merge latch, fall -> body! */
+            /* Multi-guard diamond forward branch: deduct this guard's cycles so both
+             * taken (-> merge latch) and fall (-> next guard/body) arrive with 0 unpaid! */
+            if (is_diamond && blk->cycle_count > 0)
+                emit(ee_addiu(JIT_REG_CYC, JIT_REG_CYC, (int16_t)-(int32_t)blk->cycle_count));
             if (direct_ok) {
                 ctx.fwd_br_patch[ctx.num_fwd_br] = emit_direct_branch(&ctx, blk, false, NULL);
                 ctx.fwd_br_target[ctx.num_fwd_br++] = blk->taken_blk;

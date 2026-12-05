@@ -9,6 +9,7 @@
  */
 #include "gs.h"
 #include "scanout.h"
+#include "fast_copy.h"
 
 enum { FLAT_ALPHA = 0x40 };
 
@@ -102,12 +103,25 @@ static const batch_desc_t batch_descs[] = {
     },
 };
 
+/* 2 KiB L1-resident staging buffer for active REGLIST batch: avoids backward
+ * tag_ptr patches in UCAB and streams 100% monotonically sequential 128-bit sq
+ * bursts into the write-combining GIF ring. */
+enum { BATCH_STAGE_QWORDS = 32 };
+#ifdef _EE
+/* Place 512-byte staging buffer in zero-wait EE Scratchpad (0x70001000..0x700011FF):
+ * zero L1 D-cache pollution, zero backward tag_ptr writes in UCAB, and small 32-qword
+ * bursts overlap UCAB RDRAM draining with polygon unpacking instead of stalling! */
+_Static_assert(sizeof(R3000CPU) <= 0x1000u, "R3000CPU overlaps EE SPR batch_stage");
+#define batch_stage ((gif_qword_t *)(uintptr_t)0x70001000u)
+#else
+static gif_qword_t batch_stage[BATCH_STAGE_QWORDS] __attribute__((aligned(64)));
+#endif
+
 /* key == 0 whenever batch is inactive (valid kind is 1..10). */
 static struct {
     uint32_t     key;
     uint32_t     loops;
     uint64_t     texclut;
-    gif_qword_t *tag_ptr;
     uint64_t    *reg_ptr;
     uint64_t    *reg_limit;
     uint64_t     regs_field;
@@ -119,20 +133,46 @@ static inline uint32_t make_batch_key(uint8_t kind, int cmd_key, int tex_slot)
     return (uint32_t)kind | ((uint32_t)cmd_key << 4) | ((uint32_t)(tex_slot + 1) << 12);
 }
 
-static inline void batch_flush_inline(void)
+static __attribute__((noinline)) void batch_flush_slow(void)
 {
-    if (!gs_batch.key)
-        return;
     gs_batch.key = 0;
     if (!gs_batch.loops)
         return;
-    uint64_t total_regs = (uint64_t)gs_batch.loops * gs_batch.nreg;
-    if (total_regs & 1u)
+    if (gs_batch.loops & gs_batch.nreg & 1u)
         *gs_batch.reg_ptr++ = 0;
-    gs_batch.tag_ptr->d0 =
+    batch_stage[0].d0 =
         GIF_TAG_LO(gs_batch.loops, 1, 0, 0, GIF_FLG_REGLIST, gs_batch.nreg);
-    gs_batch.tag_ptr->d1 = gs_batch.regs_field;
-    fast_gif_ptr = (gif_qword_t *)gs_batch.reg_ptr;
+    batch_stage[0].d1 = gs_batch.regs_field;
+    unsigned qwc = (unsigned)((gif_qword_t *)gs_batch.reg_ptr - batch_stage);
+    uint8_t *dst = (uint8_t *)fast_gif_ptr;
+    const uint8_t *src = (const uint8_t *)batch_stage;
+    unsigned rem = qwc;
+#ifdef _EE
+    while (rem >= 4u) {
+        ee_copy_64(dst, src);
+        dst += 64;
+        src += 64;
+        rem -= 4u;
+    }
+    while (rem--) {
+        __asm__ volatile(
+            "lq $12, 0(%[s])\n"
+            "sq $12, 0(%[d])\n"
+            : : [d] "r"(dst), [s] "r"(src) : "$12", "memory"
+        );
+        dst += 16;
+        src += 16;
+    }
+#else
+    memcpy(dst, src, (size_t)rem * 16u);
+#endif
+    fast_gif_ptr += qwc;
+}
+
+static inline void batch_flush_inline(void)
+{
+    if (gs_batch.key)
+        batch_flush_slow();
 }
 
 int gs_batch_is_active(void)
@@ -351,12 +391,12 @@ static inline void gs_emit_state_fast(int cmd_key, const gs_tex_binding_t *tex,
     gs_emit_state_cold(cmd_key, tex, want_texclut, prim_reg);
 }
 
-static inline void gs_batch_open_inline(
+static __attribute__((noinline)) void gs_batch_open_inline(
     uint32_t key, uint8_t kind, int cmd_key,
     const gs_tex_binding_t *tex, uint64_t want_texclut)
 {
     batch_flush_inline();
-    if (__builtin_expect(fast_gif_ptr + 32 >= gif_buffer_end_safe, 0))
+    if (__builtin_expect(fast_gif_ptr + (BATCH_STAGE_QWORDS + 16) >= gif_buffer_end_safe, 0))
         Flush_GIF();
 
     const batch_desc_t *d = &batch_descs[kind];
@@ -367,9 +407,8 @@ static inline void gs_batch_open_inline(
     gs_batch.key        = key;
     gs_batch.loops      = 0;
     gs_batch.texclut    = want_texclut;
-    gs_batch.tag_ptr    = fast_gif_ptr++;
-    gs_batch.reg_ptr    = (uint64_t *)fast_gif_ptr;
-    gs_batch.reg_limit  = (uint64_t *)gif_buffer_end_safe - 16;
+    gs_batch.reg_ptr    = (uint64_t *)&batch_stage[1];
+    gs_batch.reg_limit  = (uint64_t *)&batch_stage[BATCH_STAGE_QWORDS] - 16;
     gs_batch.regs_field = d->regs;
     gs_batch.nreg       = d->nreg;
 }
