@@ -513,7 +513,8 @@ static inline void emit_polygon_inline(const uint32_t *psx_cmd, uint32_t cmd, in
     const int is_textured   = (cmd & 0x04u) != 0;
     const int is_semi_trans = (cmd & 0x02u) != 0;
     const int is_raw_tex    = is_textured && ((cmd & 0x01u) != 0);
-    const int use_dither    = dither_enabled && (is_shaded || (is_textured && !is_raw_tex));
+    const int use_dither    = (!gs_dither_override) && dither_enabled &&
+                              (is_shaded || (is_textured && !is_raw_tex));
     const int cmd_key       = is_raw_tex | (use_dither << 1) | (is_semi_trans << 2) |
                               (semi_trans_mode << 3) | (is_textured << 5);
 
@@ -1011,7 +1012,7 @@ static __attribute__((noinline, cold)) void emit_line(
         uint32_t tc = c0; c0 = c1; c1 = tc;
     }
 
-    set_primitive_dither(dither_enabled);
+    set_primitive_dither((!gs_dither_override) && dither_enabled);
     uint64_t prim_reg = GIF_PRIM_LINE |
                         (is_shaded ? (1u << 3) : 0u) |
                         (is_semi_trans ? (1u << 6) : 0u);

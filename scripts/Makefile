@@ -46,7 +46,7 @@ ifeq ($(DISC_PICKER),1)
 EE_OBJS += disc-picker.o
 endif
 ifeq ($(OSD),1)
-EE_OBJS += osd.o
+EE_OBJS += osd.o game-cfg.o
 EE_LIBS += -lelf-loader
 endif
 ifneq (,$(filter 1,$(DISC_PICKER) $(OSD)))
@@ -117,7 +117,8 @@ cpu.o memory.o memorycard.o sio.o iso_image.o cdrom.o spu.o gs-gif.o gs-cmd.o gs
 endif
 scanout.o frametime-hud.o: $(SRC_GPU)/frametime-hud.h
 scanout.o osd.o runner.o: $(SRC_GPU)/osd.h
-runner.o disc-picker.o launch-args.o: $(SRC_PS2)/launch-args.h
+runner.o disc-picker.o launch-args.o game-cfg.o: $(SRC_PS2)/launch-args.h
+runner.o game-cfg.o: $(SRC_PS2)/game-cfg.h
 scanout.o gs-gif.o gs-vram.o gs-texcache.o gs-draw.o: $(SRC_GPU)/scanout.h
 pcm-irx.o: $(SRC_PS2)/pcm-irx.S $(PS2SDK)/iop/irx/libsd.irx $(PCM_IRX)
 	$(EE_CC) $(EE_CFLAGS) -Wa,-I$(PS2SDK)/iop/irx -Wa,-I$(dir $(PCM_IRX)) -c $< -o $@

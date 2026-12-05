@@ -48,6 +48,7 @@ static int trace_connected;
 #include <elf-loader.h>
 #include <fileXio_rpc.h>
 #include <strings.h>
+#include "game-cfg.h"
 #include "launch-args.h"
 #include "osd.h"
 #endif
@@ -131,6 +132,97 @@ static struct launch_playlist active_playlist;
 static int active_playlist_index = -1;
 static char launch_target_path[DISC_PATH_SIZE];
 static char active_disc_path[DISC_PATH_SIZE];
+static char active_cfg_path[LAUNCH_PATH_MAX];
+
+static const char *active_storage_device(void)
+{
+    return GAME_HOST ? "host:" : (GAME_EXFAT ? "mass0:" : "pfs0:");
+}
+
+static void capture_current_game_cfg(struct game_cfg *out)
+{
+    game_cfg_init(out);
+    out->output_480p   = scanout_progressive ? 1 : 0;
+    out->smooth_filter = scanout_filter ? 1 : 0;
+    out->dither_off    = gs_dither_override ? 1 : 0;
+    out->widescreen    = 0;
+    out->hires         = 0;
+    out->pad_profile   = (int)SIO_GetPadProfile(0);
+    out->fps_hud       = scanout_hud_enabled ? 1 : 0;
+}
+
+static void apply_game_cfg(const struct game_cfg *cfg)
+{
+    if (cfg->output_480p >= 0)
+        scanout_progressive = cfg->output_480p;
+    if (cfg->smooth_filter >= 0)
+        scanout_filter = cfg->smooth_filter;
+    if (cfg->dither_off >= 0)
+        gs_dither_override = cfg->dither_off;
+    if (cfg->fps_hud >= 0)
+        scanout_hud_enabled = cfg->fps_hud;
+    if (cfg->pad_profile >= 0 && cfg->pad_profile <= 2) {
+        SIO_SetPadProfile(0, (enum psx_pad_profile)cfg->pad_profile);
+        SIO_SetPadProfile(1, (enum psx_pad_profile)cfg->pad_profile);
+    }
+}
+
+static void apply_launch_overrides(void)
+{
+    if (launch_cfg.output_480p >= 0)
+        scanout_progressive = launch_cfg.output_480p;
+    if (launch_cfg.fps_hud >= 0)
+        scanout_hud_enabled = launch_cfg.fps_hud;
+    if (launch_cfg.smooth_filter >= 0)
+        scanout_filter = launch_cfg.smooth_filter;
+    if (launch_cfg.dither_off >= 0)
+        gs_dither_override = launch_cfg.dither_off;
+    if (launch_cfg.pad_profile >= 0 && launch_cfg.pad_profile <= 2) {
+        SIO_SetPadProfile(0, (enum psx_pad_profile)launch_cfg.pad_profile);
+        SIO_SetPadProfile(1, (enum psx_pad_profile)launch_cfg.pad_profile);
+    }
+}
+
+static void load_per_game_cfg(void)
+{
+    /* Reset to build defaults first, then layer saved per-game cfg, then CLI overrides. */
+    scanout_progressive = GAME_OUTPUT_480P;
+    scanout_hud_enabled = GAME_FPS_HUD;
+    scanout_filter      = 0;
+    gs_dither_override  = GAME_DITHER_OFF;
+    SIO_SetPadProfile(0, PSX_PAD_DUALSHOCK);
+    SIO_SetPadProfile(1, PSX_PAD_DUALSHOCK);
+
+    active_cfg_path[0] = '\0';
+    if (active_disc_serial[0] &&
+        game_cfg_format_path(active_storage_device(), active_disc_serial, active_cfg_path) == 0) {
+        struct game_cfg saved;
+        game_cfg_init(&saved);
+        if (game_cfg_load_file(&saved, active_cfg_path) == 0)
+            apply_game_cfg(&saved);
+    }
+    apply_launch_overrides();
+}
+
+static int save_per_game_cfg(void)
+{
+    if (!active_disc_serial[0])
+        return -1;
+    const char *dev = active_storage_device();
+    if (!GAME_HOST) {
+        char dir[64];
+        snprintf(dir, sizeof dir, "%s/CFG", dev);
+        (void)fileXioMkdir(dir, 0777);
+        snprintf(dir, sizeof dir, "%s/CFG/EMOTIONPSX", dev);
+        (void)fileXioMkdir(dir, 0777);
+    }
+    if (!active_cfg_path[0] &&
+        game_cfg_format_path(dev, active_disc_serial, active_cfg_path) != 0)
+        return -1;
+    struct game_cfg cur;
+    capture_current_game_cfg(&cur);
+    return game_cfg_save_file(&cur, active_cfg_path);
+}
 #endif
 static unsigned swaps, swap_errors, swap_reads, swap_dma_bytes;
 static uint32_t swap_first_lba, swap_first_size, swap_first_hash, swap_volume_hash;
@@ -1298,7 +1390,9 @@ static void run_osd_menu(void)
         ITEM_PAD,
         ITEM_VIDEO,
         ITEM_FILTER,
+        ITEM_DITHER,
         ITEM_HUD,
+        ITEM_SAVE_CFG,
         ITEM_RESET,
 #if GAME_DISC_PICKER
         ITEM_SWITCH,
@@ -1335,8 +1429,11 @@ static void run_osd_menu(void)
                      scanout_progressive ? "480p" : "480i");
             snprintf(v.rows[ITEM_FILTER], sizeof v.rows[ITEM_FILTER], "Filter: %s",
                      scanout_filter ? "Smooth" : "Sharp");
+            snprintf(v.rows[ITEM_DITHER], sizeof v.rows[ITEM_DITHER], "Dither: %s",
+                     gs_dither_override ? "Off" : "Native");
             snprintf(v.rows[ITEM_HUD], sizeof v.rows[ITEM_HUD], "FPS HUD: %s",
                      scanout_hud_enabled ? "On" : "Off");
+            strcpy(v.rows[ITEM_SAVE_CFG], "Save Game Settings");
             strcpy(v.rows[ITEM_RESET], "Reset PS1");
 #if GAME_DISC_PICKER
             strcpy(v.rows[ITEM_SWITCH], "Switch Game");
@@ -1395,9 +1492,21 @@ static void run_osd_menu(void)
                 dirty = 1;
             } else if (sel == ITEM_FILTER) {
                 scanout_set_filter(!scanout_filter);
+                note[0] = '\0';
+                dirty = 1;
+            } else if (sel == ITEM_DITHER) {
+                gpu_set_dither_override(!gs_dither_override);
+                note[0] = '\0';
                 dirty = 1;
             } else if (sel == ITEM_HUD) {
                 scanout_set_hud_enabled(!scanout_hud_enabled);
+                note[0] = '\0';
+                dirty = 1;
+            } else if (sel == ITEM_SAVE_CFG) {
+                if (save_per_game_cfg() == 0)
+                    osd_copy_text(note, sizeof note, "Saved ", path_basename(active_cfg_path));
+                else
+                    osd_copy_text(note, sizeof note, NULL, "Save failed");
                 dirty = 1;
             } else if (sel == ITEM_RESET) {
                 runner_action = RUNNER_ACTION_RESET;
@@ -1439,9 +1548,6 @@ static void setup_auto_vmc(const char *disc_path)
     if (launch_cfg.card2_path[0])
         strcpy(psx_config.mcd2_path, launch_cfg.card2_path);
 
-    if (psx_config.mcd1_path[0] || !launch_cfg.auto_vmc || GAME_CARD1_MODE)
-        return;
-
     char boot_path[256];
     boot_path[0] = '\0';
     if (ISO_Open(disc_path) == 0) {
@@ -1450,6 +1556,9 @@ static void setup_auto_vmc(const char *disc_path)
         ISO_Close();
     }
     launch_args_extract_serial(boot_path, disc_path, active_disc_serial);
+
+    if (GAME_HOST || psx_config.mcd1_path[0] || !launch_cfg.auto_vmc || GAME_CARD1_MODE)
+        return;
 
     const char *dev = GAME_EXFAT ? "mass0:" : "pfs0:";
     char vmc_dir[32];
@@ -1649,17 +1758,8 @@ int main(int argc, char **argv)
 
 #if GAME_OSD
     launch_args_init(&launch_cfg);
-    launch_args_parse(&launch_cfg, argc, argv, GAME_EXFAT ? "mass0:" : "pfs0:");
-    if (launch_cfg.output_480p >= 0)
-        scanout_progressive = launch_cfg.output_480p;
-    if (launch_cfg.fps_hud >= 0)
-        scanout_hud_enabled = launch_cfg.fps_hud;
-    if (launch_cfg.smooth_filter >= 0)
-        scanout_filter = launch_cfg.smooth_filter;
-    if (launch_cfg.pad_profile >= 0 && launch_cfg.pad_profile <= 2) {
-        SIO_SetPadProfile(0, (enum psx_pad_profile)launch_cfg.pad_profile);
-        SIO_SetPadProfile(1, (enum psx_pad_profile)launch_cfg.pad_profile);
-    }
+    launch_args_parse(&launch_cfg, argc, argv, active_storage_device());
+    apply_launch_overrides();
 #else
     (void)argc;
     (void)argv;
@@ -1761,6 +1861,7 @@ int main(int argc, char **argv)
             SPU_Init();
             audio_ready = SPU_IsInitialized();
             setup_auto_vmc(vmc_anchor_disc);
+            load_per_game_cfg();
 #if GAME_USB_TRACE
             trace_virtual_cards(0);
 #endif

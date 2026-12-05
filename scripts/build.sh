@@ -161,6 +161,30 @@ generate_launch_config() {
     local osd="${PS2_EE_OSD:-0}"
     [[ "$osd" == [01] ]] || die "Expected 0 or 1 for PS2_EE_OSD"
 
+    local dither_mode="${PS2_EE_DITHER:-native}"
+    local dither_off=0
+    case "$dither_mode" in
+        native|0) dither_off=0 ;;
+        off|1)    dither_off=1 ;;
+        *) die "PS2_EE_DITHER must be native or off" ;;
+    esac
+
+    local aspect_mode="${PS2_EE_ASPECT:-4:3}"
+    local widescreen=0
+    case "$aspect_mode" in
+        4:3|native|0) widescreen=0 ;;
+        16:9|wide|1)  widescreen=1 ;;
+        *) die "PS2_EE_ASPECT must be 4:3 or 16:9" ;;
+    esac
+
+    local res_mode="${PS2_EE_RES:-1x}"
+    local hires=0
+    case "$res_mode" in
+        1x|native|0) hires=0 ;;
+        2x|hires|1)  hires=1 ;;
+        *) die "PS2_EE_RES must be 1x or 2x" ;;
+    esac
+
     local is_abs=0
     [[ "$track" == /* ]] && is_abs=1
     if (( is_abs == host || ${#track} > 500 )); then
@@ -295,6 +319,9 @@ generate_launch_config() {
     fi
     text+="#define EMOTION_VERSION $(c_quote "$version")"$'\n'
     text+="#define GAME_OSD ${osd}"$'\n'
+    text+="#define GAME_DITHER_OFF ${dither_off}"$'\n'
+    text+="#define GAME_WIDESCREEN ${widescreen}"$'\n'
+    text+="#define GAME_HIRES ${hires}"$'\n'
     if [[ -n "$guest_presses" ]]; then
         text+="#define GAME_GUEST_PRESSES ${guest_presses}"$'\n'
     fi

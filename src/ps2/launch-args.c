@@ -69,6 +69,9 @@ void launch_args_init(struct launch_args *args)
     args->fps_hud = -1;
     args->pad_profile = -1;
     args->smooth_filter = -1;
+    args->dither_off = -1;
+    args->widescreen = -1;
+    args->hires = -1;
     args->auto_vmc = 1;
 }
 
@@ -193,6 +196,22 @@ void launch_args_parse(struct launch_args *args, int argc, char *const argv[],
                 args->smooth_filter = 1;
             else if (eq_ci(val, "sharp") || eq_ci(val, "nearest"))
                 args->smooth_filter = 0;
+        } else if ((val = match_flag_val(a, "--dither", &i, argc, argv)) != NULL) {
+            if (eq_ci(val, "off") || eq_ci(val, "0"))
+                args->dither_off = 1;
+            else if (eq_ci(val, "native") || eq_ci(val, "on") || eq_ci(val, "1"))
+                args->dither_off = 0;
+        } else if ((val = match_flag_val(a, "--aspect", &i, argc, argv)) != NULL) {
+            if (eq_ci(val, "16:9") || eq_ci(val, "wide"))
+                args->widescreen = 1;
+            else if (eq_ci(val, "4:3") || eq_ci(val, "native"))
+                args->widescreen = 0;
+        } else if ((val = match_flag_val(a, "--res", &i, argc, argv)) != NULL ||
+                   (val = match_flag_val(a, "--resolution", &i, argc, argv)) != NULL) {
+            if (eq_ci(val, "2x") || eq_ci(val, "hires"))
+                args->hires = 1;
+            else if (eq_ci(val, "1x") || eq_ci(val, "native"))
+                args->hires = 0;
         } else if (a[0] != '-' && !args->disc_path[0]) {
             /* Bare positional path (e.g. OPL APPS title.cfg argv1=...) */
             launch_args_normalize_path(a, default_device, args->disc_path, sizeof args->disc_path);

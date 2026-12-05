@@ -11,9 +11,9 @@
 #include <stdint.h>
 
 enum {
-    OSD_MAX_ROWS   = 10,
+    OSD_MAX_ROWS   = 16,
     OSD_LINE_MAX   = 48,
-    OSD_MAX_SPANS  = 4096,
+    OSD_MAX_SPANS  = 6144,
     OSD_COLOR_TITLE    = 0,
     OSD_COLOR_ITEM     = 1,
     OSD_COLOR_SELECTED = 2,

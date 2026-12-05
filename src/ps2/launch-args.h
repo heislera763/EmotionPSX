@@ -22,6 +22,9 @@ struct launch_args {
     int  fps_hud;     /* -1 = build default, 0 = off,  1 = on   */
     int  pad_profile; /* -1 = default DualShock, 0 = DualShock, 1 = Analog, 2 = Digital */
     int  smooth_filter; /* -1 = default Sharp, 0 = Sharp, 1 = Smooth */
+    int  dither_off;    /* -1 = default Native, 0 = Native, 1 = Off */
+    int  widescreen;    /* -1 = default 4:3, 0 = 4:3, 1 = 16:9 */
+    int  hires;         /* -1 = default 1x, 0 = 1x, 1 = 2x */
     int  auto_vmc;    /* 1 = auto-assign <dev>/VMC/<SERIAL>_0.mcr if card1 empty */
 };
 

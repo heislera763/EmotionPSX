@@ -19,6 +19,9 @@ static void test_opl_apps_argv1(void)
     assert(args.fps_hud == -1);
     assert(args.pad_profile == -1);
     assert(args.smooth_filter == -1);
+    assert(args.dither_off == -1);
+    assert(args.widescreen == -1);
+    assert(args.hires == -1);
     assert(strcmp(args.return_elf, "mc0:/BOOT/IGR.ELF") == 0);
 }
 
@@ -34,6 +37,9 @@ static void test_explicit_flags(void)
         "--fps-hud",
         "--pad", "analog",
         "--filter=smooth",
+        "--dither=off",
+        "--aspect=16:9",
+        "--res=2x",
         "--return-elf", "mc:/BOOT/OPNPS2LD.ELF",
     };
     struct launch_args args;
@@ -47,14 +53,17 @@ static void test_explicit_flags(void)
     assert(args.fps_hud == 1);
     assert(args.pad_profile == 1);
     assert(args.smooth_filter == 1);
+    assert(args.dither_off == 1);
+    assert(args.widescreen == 1);
+    assert(args.hires == 1);
     assert(strcmp(args.return_elf, "mc0:/BOOT/OPNPS2LD.ELF") == 0);
 }
 
 static void test_disable_auto_vmc(void)
 {
-    char *argv[] = {"EMOTIONPSX.ELF", "--disc=mass:/PS1/RR.cue", "--no-auto-vmc", "--480p", "--no-fps-hud", "--pad=digital", "--filter", "sharp"};
+    char *argv[] = {"EMOTIONPSX.ELF", "--disc=mass:/PS1/RR.cue", "--no-auto-vmc", "--480p", "--no-fps-hud", "--pad=digital", "--filter", "sharp", "--dither", "native", "--aspect", "4:3", "--resolution=1x"};
     struct launch_args args;
-    launch_args_parse(&args, 8, argv, "mass0:");
+    launch_args_parse(&args, (int)(sizeof argv / sizeof *argv), argv, "mass0:");
 
     assert(strcmp(args.disc_path, "mass0:/PS1/RR.cue") == 0);
     assert(args.auto_vmc == 0);
@@ -62,6 +71,9 @@ static void test_disable_auto_vmc(void)
     assert(args.fps_hud == 0);
     assert(args.pad_profile == 2);
     assert(args.smooth_filter == 0);
+    assert(args.dither_off == 0);
+    assert(args.widescreen == 0);
+    assert(args.hires == 0);
 }
 
 static void test_canonical_serial_and_auto_vmc(void)

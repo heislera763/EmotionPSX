@@ -43,18 +43,24 @@ int main(void)
     strcpy(v.subtitle, "Castlevania - Symphony of the Night (USA).cue");
     strcpy(v.rows[0], "Resume Game");
     strcpy(v.rows[1], "Swap Disc...");
-    strcpy(v.rows[2], "Video Mode: 480p");
-    strcpy(v.rows[3], "FPS HUD: Off");
-    strcpy(v.rows[4], "Reset PS1");
-    strcpy(v.rows[5], "Switch Game");
-    strcpy(v.rows[6], "Exit to OPL");
-    v.row_count = 7;
-    v.selected = 2;
+    strcpy(v.rows[2], "Controller: DualShock");
+    strcpy(v.rows[3], "Video Mode: 480p");
+    strcpy(v.rows[4], "Resolution: 2x");
+    strcpy(v.rows[5], "Aspect: 16:9");
+    strcpy(v.rows[6], "Filter: Sharp");
+    strcpy(v.rows[7], "Dither: Off");
+    strcpy(v.rows[8], "FPS HUD: Off");
+    strcpy(v.rows[9], "Save Game Settings");
+    strcpy(v.rows[10], "Reset PS1");
+    strcpy(v.rows[11], "Switch Game");
+    strcpy(v.rows[12], "Exit to OPL");
+    v.row_count = 13;
+    v.selected = 4;
     strcpy(v.status, "VMC: SLUS_000.67_0.mcr");
     strcpy(v.footer, "X:Select  O:Resume");
 
     static const unsigned modes[][2] = {
-        {256, 240}, {320, 240}, {368, 240}, {512, 240}, {512, 480}, {640, 480},
+        {256, 224}, {256, 240}, {320, 224}, {320, 240}, {368, 240}, {512, 240}, {512, 480}, {640, 480},
     };
     for (unsigned m = 0; m < sizeof modes / sizeof *modes; ++m) {
         osd_build_draw_list(&v, modes[m][0], modes[m][1], &dl);

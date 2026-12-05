@@ -27,6 +27,11 @@ int display_start_x = 0, display_start_y = 0;
 
 int tex_page_x = 0, tex_page_y = 0, tex_page_format = 0;
 int semi_trans_mode = 0, dither_enabled = 0;
+#ifdef GAME_DITHER_OFF
+int gs_dither_override = GAME_DITHER_OFF;
+#else
+int gs_dither_override = 0;
+#endif
 int tex_flip_x = 0, tex_flip_y = 0;
 uint32_t tex_win_mask_x = 0, tex_win_mask_y = 0;
 uint32_t tex_win_off_x = 0, tex_win_off_y = 0;
@@ -62,6 +67,15 @@ void Flush_GIF_Sync(void)
 void GPU_FlushSync(void)
 {
     Flush_GIF_Sync();
+}
+
+void gpu_set_dither_override(int force_off)
+{
+    int want = force_off ? 1 : 0;
+    if (gs_dither_override == want)
+        return;
+    gs_dither_override = want;
+    gs_invalidate_state();
 }
 
 void GPU_VBlank(void)
