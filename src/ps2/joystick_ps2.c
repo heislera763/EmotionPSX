@@ -142,11 +142,11 @@ int Joystick_IsConnected(int port, int slot)
 {
     if (port < 0 || port >= HOST_PAD_PORTS || slot < 0 || slot >= HOST_PAD_SLOTS)
         return 0;
-    if (!pad_open[port][slot])
-        return 0;
     /* Keep Port 1 slot 0 always present for scripted/headless bench runs. */
     if (port == 0 && slot == 0)
         return 1;
+    if (!pad_open[port][slot])
+        return 0;
     int st = padGetState(port, slot);
     return st == PAD_STATE_STABLE || st == PAD_STATE_FINDCTP1;
 }
