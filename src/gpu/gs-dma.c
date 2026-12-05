@@ -33,8 +33,8 @@ static __attribute__((noinline)) int gpu_dma2_impl(uint32_t madr, uint32_t bcr, 
     uint32_t sync_mode = (chcr >> 9) & 3u;
     uint32_t direction = chcr & 1u;
 
-    if (fast_gif_ptr != (gif_qword_t *)&gif_packet_buf[current_buffer][0] ||
-        gs_batch_is_active())
+    if ((sync_mode == 0u || sync_mode == 1u) &&
+        (fast_gif_ptr != gif_buf_base(current_buffer) || gs_batch_is_active()))
         Flush_GIF();
 
     /* Sync 0 (Continuous) & Sync 1 (Block) */
@@ -208,7 +208,7 @@ static __attribute__((noinline)) int gpu_dma2_impl(uint32_t madr, uint32_t bcr, 
         }
 
         Prim_FlushBatch();
-        if (fast_gif_ptr != (gif_qword_t *)&gif_packet_buf[current_buffer][0])
+        if (fast_gif_ptr != gif_buf_base(current_buffer))
             Flush_GIF();
 
         charge_dma_cycles((uint64_t)total_words * DMA_CYCLES_PER_WORD +

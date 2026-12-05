@@ -415,7 +415,7 @@ int gs_vram_readback(int x, int y, int w, int h)
     if (!psx_vram_shadow || w <= 0 || h <= 0)
         return 0;
     Prim_FlushBatch();
-    if (fast_gif_ptr != (gif_qword_t *)&gif_packet_buf[current_buffer][0])
+    if (fast_gif_ptr != gif_buf_base(current_buffer))
         Flush_GIF();
 
     for (int dy = 0; dy < h;) {

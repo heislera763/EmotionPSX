@@ -2029,8 +2029,18 @@ static void emit_all_cold_stubs(EmitCtx *ctx)
 uint32_t *jit_emit_region(JitRegionIR *ir)
 {
     static EmitCtx ctx;
-    memset(&ctx, 0, sizeof ctx);
+    /* Zero only small header counters (avoids wiping ~10.6 KiB of cold_mem[] on EE D-cache!) */
     ctx.ir = ir;
+    ctx.loop_body_label = NULL;
+    ctx.num_fwd_br = 0;
+    ctx.num_cold_mem = 0;
+    ctx.num_cold_ovf = 0;
+    ctx.num_cold_exits = 0;
+    ctx.num_cold_deopts = 0;
+    ctx.cur_blk_accum_cycles = 0;
+    memset(ctx.base_filled, 0, sizeof ctx.base_filled);
+    ctx.cu2_checked = 0;
+    ctx.has_runtime_calls = 0;
 
     /* Emit 32-bit load-delay independence mask at native[-1] */
     emit(ir->indep_load_mask);
@@ -2082,9 +2092,17 @@ uint32_t *jit_emit_region(JitRegionIR *ir)
     for (unsigned bi = 0; bi < ir->num_blocks; ++bi) {
         const IrBlock *blk = &ir->blocks[bi];
         ctx.block_labels[bi] = code_ptr;
-        ctx.cur_blk_accum_cycles = (bi == 0 || ir->blocks[bi - 1].fall_blk == (int)bi ||
-                                    ir->blocks[bi - 1].taken_blk == (int)bi)
-                                 ? accum_cycles : 0;
+        if (blk->is_merge) {
+            /* Diamond merge latch: b0->b2 paid 0, b0->b1->b2 paid b1->cycle_count,
+             * so BOTH incoming paths arrive with exactly b0->cycle_count unpaid! */
+            ctx.cu2_checked = 0;
+            accum_cycles = ir->blocks[0].cycle_count;
+            ctx.cur_blk_accum_cycles = accum_cycles;
+        } else {
+            ctx.cur_blk_accum_cycles = (bi == 0 || ir->blocks[bi - 1].fall_blk == (int)bi ||
+                                        ir->blocks[bi - 1].taken_blk == (int)bi)
+                                     ? accum_cycles : 0;
+        }
 
         /* Patch any forward branch targeting this block */
         for (unsigned f = 0; f < ctx.num_fwd_br; ++f) {
@@ -2135,14 +2153,8 @@ uint32_t *jit_emit_region(JitRegionIR *ir)
         }
 
         /* Accumulate cycles along the trace */
-        uint16_t blk_end_cycles = (uint16_t)(accum_cycles + blk->cycle_count);
-        if (bi == 0 || ir->blocks[bi - 1].fall_blk == (int)bi ||
-            ir->blocks[bi - 1].taken_blk == (int)bi) {
-            accum_cycles = blk_end_cycles;
-        } else {
-            accum_cycles = blk->cycle_count;
-            blk_end_cycles = accum_cycles;
-        }
+        uint16_t blk_end_cycles = (uint16_t)(ctx.cur_blk_accum_cycles + blk->cycle_count);
+        accum_cycles = blk_end_cycles;
 
         /* Emit block terminator (borrows already restored inside SYSCALL/BREAK emit_call_c_full!) */
         if (blk->term_kind == IR_TERM_TRAP) {
@@ -2154,6 +2166,8 @@ uint32_t *jit_emit_region(JitRegionIR *ir)
 
         if (blk->term_kind == IR_TERM_FALL || blk->term_kind == IR_TERM_STOP) {
             if (blk->fall_blk >= 0) {
+                if (ir->blocks[blk->fall_blk].is_merge && blk->cycle_count > 0)
+                    emit(ee_addiu(JIT_REG_CYC, JIT_REG_CYC, (int16_t)-(int32_t)blk->cycle_count));
                 /* Falls straight into next block */
             } else {
                 emit_external_exit(&ctx, blk->fall_pc, blk_end_cycles,
@@ -2193,6 +2207,10 @@ uint32_t *jit_emit_region(JitRegionIR *ir)
                 emit(ee_nop());
                 emit(ee_j((uintptr_t)ctx.loop_body_label));
                 emit(ee_nop());
+            } else if (blk->taken_blk == (int)bi + 1) {
+                /* Unconditional J into immediately following diamond merge latch */
+                if (ir->blocks[blk->taken_blk].is_merge && blk->cycle_count > 0)
+                    emit(ee_addiu(JIT_REG_CYC, JIT_REG_CYC, (int16_t)-(int32_t)blk->cycle_count));
             } else {
                 emit_external_exit(&ctx, blk->target_pc, blk_end_cycles,
                                    blk->exit_load_reg, false, false, 0, false);
@@ -2283,6 +2301,18 @@ uint32_t *jit_emit_region(JitRegionIR *ir)
             emit(ee_nop());
             emit(ee_j((uintptr_t)ctx.loop_body_label));
             emit(ee_nop());
+        } else if (blk->taken_blk > (int)bi && blk->fall_blk == (int)bi + 1) {
+            /* Diamond forward branch inside loop: taken -> merge latch, fall -> body! */
+            if (direct_ok) {
+                ctx.fwd_br_patch[ctx.num_fwd_br] = emit_direct_branch(&ctx, blk, false, NULL);
+                ctx.fwd_br_target[ctx.num_fwd_br++] = blk->taken_blk;
+                emit(ee_nop());
+            } else {
+                ctx.fwd_br_patch[ctx.num_fwd_br] = code_ptr;
+                ctx.fwd_br_target[ctx.num_fwd_br++] = blk->taken_blk;
+                emit(ee_bne(cond_reg, EE_ZERO, 0));
+                emit(ee_nop());
+            }
         } else if (blk->taken_blk > (int)bi && blk->fall_blk < 0) {
             /* 2-block loop first half (e.g. Ridge Racer 8004E994 -> taken=8004E9E0, fall=exit)!
              * Invert branch: if NOT taken -> deferred cold fall exit; if taken -> fall into blk+1! */
@@ -2383,9 +2413,18 @@ static __attribute__((noinline)) uint32_t *compile_block_impl(uint32_t psx_pc)
         /* Hash all covered guest code words for SMC verification */
         uint32_t hash = 0;
         for (unsigned r = 0; r < ir.range_count; ++r) {
-            uint32_t *words = get_psx_code_ptr(ir.ranges[r].psx_pc);
+            uint32_t rpc = ir.ranges[r].psx_pc;
+            uint32_t rwords = ir.ranges[r].words;
+            uint32_t rphys = psx_backing_address(rpc);
+            uint32_t *words = NULL;
+            if (rphys < PSX_RAM_SIZE && rphys + rwords * 4u <= PSX_RAM_SIZE)
+                words = (uint32_t *)(psx_ram + rphys);
+            else if (rphys >= 0x1FC00000u && rphys - 0x1FC00000u + rwords * 4u <= PSX_BIOS_SIZE)
+                words = (uint32_t *)(psx_bios + (rphys - 0x1FC00000u));
+            else
+                words = get_psx_code_ptr(rpc);
             if (words) {
-                for (unsigned j = 0; j < ir.ranges[r].words; ++j)
+                for (unsigned j = 0; j < rwords; ++j)
                     hash = (hash << 5) + hash + words[j];
             }
         }

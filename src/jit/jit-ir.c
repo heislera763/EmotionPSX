@@ -430,8 +430,120 @@ static void add_code_range(JitRegionIR *ir, uint32_t start_pc, uint16_t words)
     }
 }
 
+/* Check if body_pc reaches latch_pc in one straight-line block (either by
+ * falling directly into latch_pc or via unconditional J latch_pc) with no
+ * MTC0 SR, traps, branches, or pending load delay at entry to latch_pc. */
+static bool fall_reaches_latch(uint32_t body_pc, uint32_t latch_pc, uint32_t header_pc)
+{
+    if (body_pc == latch_pc || body_pc == header_pc || body_pc == replay_stop_pc)
+        return false;
+    int32_t dist = (int32_t)(body_pc - header_pc);
+    if (dist < -4096 || dist > 4096)
+        return false;
+    uint32_t phys = psx_backing_address(body_pc);
+    if (phys >= PSX_RAM_SIZE)
+        return false;
+
+    static uint32_t peek_buf[JIT_FETCH_WORDS];
+    uint32_t *code = jit_fetch_code(body_pc, peek_buf);
+    if (!code)
+        return false;
+
+    unsigned pending_load = 0;
+    for (unsigned i = 0; i < 48; ++i) {
+        uint32_t pc = body_pc + i * 4u;
+        if (pc == latch_pc)
+            return i > 0 && pending_load == 0;
+        if (pc == replay_stop_pc)
+            return false;
+        uint32_t w = code[i];
+        uint32_t op = psx_op(w);
+        if (op == 0x10 && psx_rs(w) == 0x04 && psx_rd(w) == PSX_COP0_SR)
+            return false;
+        if (op == 0x00 && (psx_fn(w) == 0x0C || psx_fn(w) == 0x0D ||
+                           psx_fn(w) == 0x08 || psx_fn(w) == 0x09))
+            return false;
+        if (op == 0x03 || op == 0x01 || (op >= 0x04 && op <= 0x07))
+            return false;
+        if (op == 0x02) { /* J */
+            if (psx_jtgt(pc, w) != latch_pc || pc + 4u == replay_stop_pc)
+                return false;
+            uint32_t dw = code[i + 1];
+            if (insn_is_branch_or_jump(dw) || gpr_load_target(dw) != 0)
+                return false;
+            uint32_t dop = psx_op(dw);
+            if (dop == 0x10 && psx_rs(dw) == 0x04 && psx_rd(dw) == PSX_COP0_SR)
+                return false;
+            if (dop == 0x00 && (psx_fn(dw) == 0x0C || psx_fn(dw) == 0x0D))
+                return false;
+            return true;
+        }
+        pending_load = gpr_load_target(w);
+    }
+    return false;
+}
+
+/* Zero-allocation read-only lookahead: returns true only if following up to 4
+ * fall-through blocks from start_pc closes a loop back to entry_pc. Avoids
+ * speculatively decoding & rolling back 4 blocks on ~85% of cold blocks! */
+static bool fall_closes_loop(uint32_t start_pc, uint32_t entry_pc)
+{
+    uint32_t cur_pc = start_pc;
+    unsigned total_words = 0;
+    for (int step = 0; step < 4 && total_words < 96; ++step) {
+        if (cur_pc == entry_pc || cur_pc == replay_stop_pc)
+            return false;
+        int32_t dist = (int32_t)(cur_pc - entry_pc);
+        if (dist < -4096 || dist > 4096)
+            return false;
+        uint32_t phys = psx_backing_address(cur_pc);
+        if (phys >= PSX_RAM_SIZE)
+            return false;
+
+        static uint32_t peek_buf[JIT_FETCH_WORDS];
+        uint32_t *code = jit_fetch_code(cur_pc, peek_buf);
+        if (!code)
+            return false;
+
+        bool advanced = false;
+        for (unsigned i = 0; i < 64 && total_words < 96; ++i, ++total_words) {
+            uint32_t pc = cur_pc + i * 4u;
+            if (pc == replay_stop_pc)
+                return false;
+            uint32_t w = code[i];
+            uint32_t op = psx_op(w);
+            if (op == 0x10 && psx_rs(w) == 0x04 && psx_rd(w) == PSX_COP0_SR)
+                return false;
+            if (op == 0x00 && (psx_fn(w) == 0x0C || psx_fn(w) == 0x0D ||
+                               psx_fn(w) == 0x08 || psx_fn(w) == 0x09))
+                return false;
+            if (op == 0x02) { /* J */
+                return psx_jtgt(pc, w) == entry_pc && (pc + 4u != replay_stop_pc);
+            }
+            if (op == 0x03) { /* JAL: leaf inlining could continue, allow conservatively? Skip if non-loop */
+                return false;
+            }
+            if ((op >= 0x04 && op <= 0x07) || op == 0x01) {
+                if (op == 0x01 && psx_rt(w) >= 0x10)
+                    return false;
+                uint32_t bt = pc + 4u + (uint32_t)((int32_t)psx_simm(w) << 2);
+                if (bt == entry_pc && (pc + 4u != replay_stop_pc))
+                    return true;
+                if (target_loops_back_to(bt, entry_pc))
+                    return true;
+                cur_pc = pc + 8u;
+                advanced = true;
+                break;
+            }
+        }
+        if (!advanced)
+            return false;
+    }
+    return false;
+}
+
 static bool decode_single_block(JitRegionIR *ir, uint32_t start_pc, int blk_idx,
-                                bool allow_inline_jal)
+                                bool allow_inline_jal, uint32_t stop_before_pc)
 {
     static uint32_t edge_words[JIT_FETCH_WORDS];
     uint32_t *code = jit_fetch_code(start_pc, edge_words);
@@ -459,6 +571,12 @@ static bool decode_single_block(JitRegionIR *ir, uint32_t start_pc, int blk_idx,
         if (ir->num_insns + 4 >= JIT_MAX_REGION_INSNS || idx >= 96) {
             blk->term_kind = IR_TERM_FALL;
             blk->fall_pc = cur_pc;
+            break;
+        }
+        if (stop_before_pc != 0 && cur_pc == stop_before_pc) {
+            blk->term_kind = IR_TERM_FALL;
+            blk->fall_pc = cur_pc;
+            blk->exit_load_reg = (uint8_t)pending_load;
             break;
         }
         if (cur_pc == replay_stop_pc && cur_pc != ir->entry_pc) {
@@ -787,15 +905,35 @@ static void detect_idle_patterns(JitRegionIR *ir)
  * ================================================================ */
 bool jit_build_region(uint32_t entry_pc, JitRegionIR *ir)
 {
-    memset(ir, 0, sizeof *ir);
+    /* Zero only scalar header fields (avoids wiping ~8.5 KiB of insns[] on EE D-cache!) */
     ir->entry_pc = entry_pc;
+    ir->num_blocks = 0;
+    ir->num_insns = 0;
+    ir->range_count = 0;
+    ir->is_loop = 0;
+    ir->has_mtc0_sr = 0;
+    ir->has_isc_write = 0;
+    ir->has_c_calls = 0;
+    ir->has_gte_calls = 0;
+    ir->isc_skip = 0;
+    ir->bios_hook = 0;
+    ir->is_idle = 0;
+    ir->timeout_reg = 0;
+    ir->regs_read = 0;
+    ir->regs_written = 0;
+    ir->regs_wbr = 0;
+    ir->indep_load_mask = 0;
+    ir->num_bases = 0;
+    ir->num_borrows = 0;
+    ir->borrowed_local_mask = 0;
+    ir->borrowed_orig_mask = 0;
 
     uint32_t phys = entry_pc & 0x1FFFFFFFu;
     if (phys == 0xA0u || phys == 0xB0u || phys == 0xC0u)
         ir->bios_hook = (uint8_t)phys;
 
     /* Decode entry block 0 */
-    if (!decode_single_block(ir, entry_pc, 0, ir->bios_hook == 0))
+    if (!decode_single_block(ir, entry_pc, 0, ir->bios_hook == 0, 0))
         return false;
     ir->num_blocks = 1;
 
@@ -827,17 +965,74 @@ bool jit_build_region(uint32_t entry_pc, JitRegionIR *ir)
         return true;
     }
 
-    /* Snapshot block 0 so speculative trace extensions only stick when they close
-     * a real loop back to entry_pc (keeps EE 16 KiB I-cache tight & compile fast!). */
+    /* Snapshot block 0 so any failed extension rolls back cleanly with zero bloat. */
     const uint16_t snap_insns = ir->num_insns;
     const uint8_t  snap_ranges = ir->range_count;
     const JitCodeRange snap_range0 = ir->ranges[0];
     const uint8_t  snap_gte = ir->has_gte_calls;
     const uint8_t  snap_cc = ir->has_c_calls;
 
+    /* Case A0: 3-block diamond inner loop (b0 -> {taken: b2_latch, fall: b1_body},
+     * b1_body -> b2_latch -> back-edge b0)! Keeps BOTH culled and visible polygon
+     * paths inside one compiled loop region with zero external exits! */
+    if (b0->exit_load_reg == 0 &&
+        b0->term_kind == IR_TERM_BRANCH &&
+        !(b0->branch_op == 0x01 && b0->branch_rt >= 0x10) &&
+        entry_pc != replay_stop_pc &&
+        ir->num_insns < 96 &&
+        ir->range_count + 2 <= JIT_MAX_RANGES &&
+        target_loops_back_to(b0->target_pc, entry_pc) &&
+        fall_reaches_latch(b0->fall_pc, b0->target_pc, entry_pc)) {
+        uint32_t latch_pc = b0->target_pc;
+        if (decode_single_block(ir, b0->fall_pc, 1, false, latch_pc)) {
+            IrBlock *b1 = &ir->blocks[1];
+            bool b1_ok = !ir->has_mtc0_sr && b1->exit_load_reg == 0 &&
+                         ((b1->term_kind == IR_TERM_FALL && b1->fall_pc == latch_pc) ||
+                          (b1->term_kind == IR_TERM_JUMP && b1->branch_op == 0x02 &&
+                           b1->target_pc == latch_pc));
+            if (b1_ok && decode_single_block(ir, latch_pc, 2, false, 0)) {
+                IrBlock *b2 = &ir->blocks[2];
+                if (!ir->has_mtc0_sr && b2->exit_load_reg == 0 && b2->target_pc == entry_pc &&
+                    ((b2->term_kind == IR_TERM_BRANCH && !(b2->branch_op == 0x01 && b2->branch_rt >= 0x10)) ||
+                     (b2->term_kind == IR_TERM_JUMP && b2->branch_op == 0x02))) {
+                    ir->num_blocks = 3;
+                    b0->fall_blk = 1;
+                    b0->taken_blk = 2;
+                    if (b1->term_kind == IR_TERM_FALL) b1->fall_blk = 2;
+                    else b1->taken_blk = 2;
+                    b2->is_merge = 1;
+                    b2->taken_blk = 0;
+                    b2->is_back_edge = 1;
+                    b0->is_loop_header = 1;
+                    ir->is_loop = 1;
+                    ir->isc_skip = (!ir->has_mtc0_sr && !(cpu.cop0[PSX_COP0_SR] & (1u << 16))) ? 1 : 0;
+                    return true;
+                }
+            }
+        }
+        /* Roll back partial diamond decode cleanly before trying 2-block loop */
+        ir->num_blocks = 1;
+        ir->num_insns = snap_insns;
+        ir->range_count = snap_ranges;
+        ir->ranges[0] = snap_range0;
+        b0->fall_blk = -1;
+        b0->taken_blk = -1;
+        ir->has_mtc0_sr = 0;
+        ir->has_isc_write = 0;
+        ir->has_gte_calls = snap_gte;
+        ir->has_c_calls = snap_cc;
+    }
+
+    /* Fast zero-alloc check: only enter multi-block decode if block 0 can close a loop! */
+    bool can_loop = (b0->exit_load_reg == 0 &&
+                     b0->term_kind == IR_TERM_BRANCH &&
+                     !(b0->branch_op == 0x01 && b0->branch_rt >= 0x10) &&
+                     (target_loops_back_to(b0->target_pc, entry_pc) ||
+                      fall_closes_loop(b0->fall_pc, entry_pc)));
+
     /* Trace extension loop: look for 2-block loops or fall-through loops back to entry_pc */
     int cur_b = 0;
-    while (ir->num_blocks < 5 && ir->num_insns < 110 && !ir->has_mtc0_sr) {
+    while (can_loop && ir->num_blocks < 5 && ir->num_insns < 110 && !ir->has_mtc0_sr) {
         IrBlock *blk = &ir->blocks[cur_b];
         if (blk->exit_load_reg != 0)
             break;
@@ -848,7 +1043,7 @@ bool jit_build_region(uint32_t entry_pc, JitRegionIR *ir)
             ir->range_count < JIT_MAX_RANGES &&
             target_loops_back_to(blk->target_pc, entry_pc)) {
             int next_b = ir->num_blocks;
-            if (decode_single_block(ir, blk->target_pc, next_b, false)) {
+            if (decode_single_block(ir, blk->target_pc, next_b, false, 0)) {
                 ir->num_blocks++;
                 IrBlock *nb = &ir->blocks[next_b];
                 if (nb->exit_load_reg == 0 && nb->target_pc == entry_pc &&
@@ -864,12 +1059,12 @@ bool jit_build_region(uint32_t entry_pc, JitRegionIR *ir)
             break;
         }
 
-        /* Case B: Speculatively follow fall-through to see if it closes a loop to entry_pc */
+        /* Case B: Follow fall-through to close a loop back to entry_pc */
         if (blk->term_kind == IR_TERM_BRANCH &&
             blk->fall_pc != replay_stop_pc &&
             blk->fall_pc != entry_pc) {
             int next_b = ir->num_blocks;
-            if (!decode_single_block(ir, blk->fall_pc, next_b, true))
+            if (!decode_single_block(ir, blk->fall_pc, next_b, true, 0))
                 break;
             ir->num_blocks++;
             blk->fall_blk = (int8_t)next_b;
@@ -954,7 +1149,7 @@ static void opt_forward_dataflow(JitRegionIR *ir)
 
         /* Reset facts at loop header (entry merges with back-edge) and at non-fall blocks.
          * Carry facts across straight-line fall-through continuations (blk-1 -> fall_blk). */
-        bool carry = (bi > 0 && ir->blocks[bi - 1].fall_blk == (int)bi);
+        bool carry = (bi > 0 && !blk->is_merge && ir->blocks[bi - 1].fall_blk == (int)bi);
         if (!carry) {
             for (unsigned r = 0; r < 32; ++r) {
                 rf[r].is_const = (r == 0);
@@ -1288,6 +1483,22 @@ static void opt_liveness_and_dce(JitRegionIR *ir)
  *   and write base slots (is_store=1 -> store_window_base, stores only) are strictly separate. */
 static void opt_memory_bases_and_fwd(JitRegionIR *ir)
 {
+    if (!ir->is_loop && ir->num_blocks == 1) {
+        unsigned mem_ops = 0;
+        for (uint16_t i = 0; i < ir->num_insns; ++i) {
+            uint32_t w = ir->insns[i].word;
+            if (!w || (ir->insns[i].flags & IR_INSN_DEAD)) continue;
+            uint32_t op = psx_op(w);
+            if ((op >= 0x20 && op <= 0x2B) || op == 0x32 || op == 0x3A) {
+                if (++mem_ops >= 2) break;
+            }
+        }
+        if (mem_ops < 2) {
+            ir->num_bases = 0;
+            return;
+        }
+    }
+
     typedef struct {
         bool     used;
         bool     is_store;

@@ -9,7 +9,7 @@
 #include <stdio.h>
 
 /* Double-buffered 128-bit aligned GIF DMA packet ring */
-unsigned __int128 gif_packet_buf[2][GIF_BUFFER_SIZE] __attribute__((aligned(64)));
+unsigned __int128 gif_packet_buf[2][GIF_BUFFER_SIZE] __attribute__((aligned(128)));
 gif_qword_t *fast_gif_ptr = (gif_qword_t *)&gif_packet_buf[0][0];
 gif_qword_t *gif_buffer_end_safe =
     (gif_qword_t *)&gif_packet_buf[0][0] + (GIF_BUFFER_SIZE - GIF_BUFFER_GUARD);
@@ -40,16 +40,16 @@ void Flush_GIF(void)
     if (__builtin_expect(gs_batch_is_active(), 0))
         Prim_FlushBatch();
 
-    gif_qword_t *base = (gif_qword_t *)&gif_packet_buf[current_buffer][0];
+    gif_qword_t *base = gif_buf_base(current_buffer);
     int qwc = (int)(fast_gif_ptr - base);
     if (qwc <= 0)
         return;
 
     ps2_dma_wait_fast();
-    ps2_dma_send_normal(PS2_DMA_GIF, base, (unsigned)qwc);
+    ps2_dma_send_normal_uncached(PS2_DMA_GIF, base, (unsigned)qwc);
 
     current_buffer ^= 1;
-    fast_gif_ptr = (gif_qword_t *)&gif_packet_buf[current_buffer][0];
+    fast_gif_ptr = gif_buf_base(current_buffer);
     gif_buffer_end_safe = fast_gif_ptr + (GIF_BUFFER_SIZE - GIF_BUFFER_GUARD);
 }
 
@@ -150,7 +150,11 @@ void gs_update_display(void)
 static void gs_setup_environment(void)
 {
     gs_invalidate_state();
-    fast_gif_ptr = (gif_qword_t *)&gif_packet_buf[current_buffer][0];
+#ifdef _EE
+    /* Ensure zero stale cached lines of gif_packet_buf remain before UCAB writes. */
+    FlushCache(0);
+#endif
+    fast_gif_ptr = gif_buf_base(current_buffer);
     gif_buffer_end_safe = fast_gif_ptr + (GIF_BUFFER_SIZE - GIF_BUFFER_GUARD);
 
     Push_GIF_Tag(GIF_TAG_LO(16, 1, 0, 0, 0, 1), GIF_REG_AD);

@@ -66,6 +66,17 @@ static inline void ps2_dma_send_normal(int ch, const void *data, unsigned qwc)
     reg[0] = DMA_SET_CHCR(1, 0, 0, 0, 1, 1, 0);
 }
 
+static inline void ps2_dma_send_normal_uncached(int ch, const void *data, unsigned qwc)
+{
+    volatile uint32_t *reg = (volatile uint32_t *)ps2_dma_base(ch);
+    EE_SYNCL();
+    *DMA_REG_STAT = DMA_SET_STAT(1u << ch, 0, 0, 0, 0, 0, 0);
+    reg[8] = DMA_SET_QWC(qwc);
+    reg[4] = DMA_SET_MADR((uint32_t)(uintptr_t)data & 0x0FFFFFFFu, 0);
+    EE_SYNCL();
+    reg[0] = DMA_SET_CHCR(1, 0, 0, 0, 1, 1, 0);
+}
+
 static inline void ps2_dma_send_chain(int ch, const void *chain, unsigned chain_qwc)
 {
     volatile uint32_t *reg = (volatile uint32_t *)ps2_dma_base(ch);

@@ -278,6 +278,7 @@ typedef struct {
     uint8_t  jr_reg;           /* rs for JR/JALR */
     uint32_t jr_pred_pc;       /* compile-time constant JR prediction if valid */
     uint8_t  jr_has_pred;
+    uint8_t  is_merge;         /* 1 = diamond merge latch block */
 } IrBlock;
 
 /* Hoisted / per-span cached host memory base slot (up to 6 simultaneous live bases!) */

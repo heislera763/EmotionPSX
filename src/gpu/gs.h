@@ -92,6 +92,17 @@ extern gif_qword_t *fast_gif_ptr;
 extern gif_qword_t *gif_buffer_end_safe;
 extern int current_buffer;
 
+/* Write-only Uncached Accelerated (UCAB 0x30000000) view of the double-buffered
+ * GIF packet ring: eliminates D-cache read-for-ownership pollution and SyncDCache. */
+static inline gif_qword_t *gif_buf_base(int buf)
+{
+#ifdef _EE
+    return (gif_qword_t *)(((uintptr_t)&gif_packet_buf[buf][0] & 0x0FFFFFFFu) | 0x30000000u);
+#else
+    return (gif_qword_t *)&gif_packet_buf[buf][0];
+#endif
+}
+
 extern gs_state_t gs_state;
 extern uint16_t *psx_vram_shadow;
 extern uint32_t vram_gen_counter;
