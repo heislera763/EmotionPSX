@@ -57,14 +57,14 @@ Download `APP_EMOTIONPSX-vX.Y.Z.zip` (or the standalone `EMOTIONPSX-vX.Y.Z.ELF` 
 
 ```text
 /APPS/APP_EMOTIONPSX/
-├── EMOTIONPSX-v1.0.0.ELF
+├── EMOTIONPSX-v1.1.0.ELF
 └── title.cfg
 ```
 
 `title.cfg` launches the built-in disc picker straight into `mass0:/PS1/`:
 ```ini
 title=EmotionPSX
-boot=EMOTIONPSX-v1.0.0.ELF
+boot=EMOTIONPSX-v1.1.0.ELF
 ```
 *(Optional: add `argv1=mass0:/PS1/<Game>/<Game>.m3u` to boot a specific title directly from OPL `APPS`.)*
 
@@ -75,7 +75,7 @@ Create a `/PS1/` directory on the root of your exFAT drive with **one folder per
 ```text
 /
 ├── APPS/APP_EMOTIONPSX/
-│   ├── EMOTIONPSX-v1.0.0.ELF
+│   ├── EMOTIONPSX-v1.1.0.ELF
 │   └── title.cfg
 ├── PS1/
 │   ├── Castlevania - Symphony of the Night (USA)/
@@ -147,7 +147,7 @@ scripts/build.sh --check
 scripts/build-openbios.sh /path/to/nugget /path/to/openbios.bin
 
 # Build a versioned exFAT release (ELF, title.cfg, ZIP, SHA256SUMS)
-scripts/release.sh v1.0.0 dist/v1.0.0
+scripts/release.sh v1.1.0 dist/v1.1.0
 ```
 
 Pushing a `v*` Git tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) to run all host checks, build OpenBIOS and the versioned exFAT ELF inside `ps2dev/ps2dev:latest`, and publish the release assets automatically.
