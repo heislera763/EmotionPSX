@@ -130,6 +130,8 @@ void Run_CPU(void);
 void dynarec_print_stats(void);
 
 void GTE_Execute(uint32_t opcode, R3000CPU *cpu);
+extern int gte_widescreen;
+void GTE_SetWidescreen(int enable);
 uint32_t GTE_ReadData(R3000CPU *cpu, int reg);
 void GTE_WriteData(R3000CPU *cpu, int reg, uint32_t val);
 uint32_t GTE_ReadCtrl(R3000CPU *cpu, int reg);

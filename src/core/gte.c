@@ -49,6 +49,12 @@ enum {
 #define CR(n) (c->cp2_ctrl[(n)])
 
 static uint32_t gte_flags;
+int gte_widescreen = 0;
+
+void GTE_SetWidescreen(int enable)
+{
+    gte_widescreen = enable ? 1 : 0;
+}
 
 static inline void set_flag(unsigned bit) { gte_flags |= 1u << bit; }
 static inline void commit_flags(R3000CPU *c)
@@ -320,7 +326,10 @@ static void project_vertex(R3000CPU *c, int v, int sf, int lm, int sz_reg, int s
     DR(sz_reg) = sz;
 
     uint32_t q = unr_divide((uint16_t)CR(GTE_H), (uint16_t)sz);
-    int64_t sx_mac = (int64_t)(int32_t)q * (int16_t)ir1 + (int32_t)CR(GTE_OFX);
+    int64_t sx_term = (int64_t)(int32_t)q * (int16_t)ir1;
+    if (__builtin_expect(gte_widescreen, 0))
+        sx_term = (sx_term * 3) >> 2;
+    int64_t sx_mac = sx_term + (int32_t)CR(GTE_OFX);
     int64_t sy_mac = (int64_t)(int32_t)q * (int16_t)ir2 + (int32_t)CR(GTE_OFY);
     check_mac32(sx_mac);
     check_mac32(sy_mac);

@@ -217,12 +217,20 @@ jit_gte_rtpt_sf1:
     /* Parallel SX (Pipe 0) and SY (Pipe 1) screen projection */
     mult    $11, $8
     mult1   $11, $9
+    lui     $t8, %hi(gte_widescreen)
+    lw      $t8, %lo(gte_widescreen)($t8)
     lw      $v0, 224($a0)           /* OFX */
     lw      $v1, 228($a0)           /* OFY */
     addiu   $a3, $zero, -1024
     ori     $10, $zero, 1023
 
     join_product $at
+    beqz    $t8, .Lrtpt_sx_43
+    nop
+    dsll    $t9, $at, 1
+    daddu   $at, $at, $t9
+    dsra    $at, $at, 2
+.Lrtpt_sx_43:
     daddu   $v0, $at, $v0
     mac0_flags $v0
     dsra    $v0, $v0, 16
