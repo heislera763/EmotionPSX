@@ -419,7 +419,7 @@ static void mix_and_clamp(int32_t *__restrict__ ml, int32_t *__restrict__ mr,
 
 static inline void check_voice_irq9(uint32_t addr)
 {
-    if (spu_irq_enabled && !spu_irq_fired && addr == spu_irq_addr) {
+    if (spu_irq_enabled && !spu_irq_fired && ((spu_irq_addr - addr) & (SPU_RAM_SIZE - 1u)) < 16u) {
         spu_stat |= 0x0040;
         spu_irq_fired = 1;
         SignalInterrupt(9);

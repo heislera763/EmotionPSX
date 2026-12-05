@@ -14,6 +14,7 @@ enum {
 #if GAME_OSD
 int scanout_progressive = GAME_OUTPUT_480P;
 int scanout_hud_enabled = GAME_FPS_HUD;
+int scanout_filter = 0;
 static struct osd_view osd_state;
 static struct osd_draw_list osd_dl;
 static uint32_t packed_osd_revision;
@@ -426,8 +427,12 @@ static void scale_display_rect(unsigned x, unsigned y, unsigned width, unsigned 
     Push_GIF_Data(0, GS_REG_XYOFFSET_2);
     Push_GIF_Data(0, GS_REG_FBA_2);
     Push_GIF_Data(GS_SET_TEX0(0, PSX_VRAM_FBW, PSX_VRAM_PSM, 10, 9, 1, 1, 0, 0, 0, 0, 0), GS_REG_TEX0_2);
-    Push_GIF_Data(GS_SET_TEX1(1, 0, 0, 0, 0, 0, 0), GS_REG_TEX1_2);
-    Push_GIF_Data(0, GS_REG_CLAMP_2);
+    const unsigned smooth = SCANOUT_FILTER_SMOOTH() ? 1u : 0u;
+    Push_GIF_Data(GS_SET_TEX1(1, 0, smooth, smooth, 0, 0, 0), GS_REG_TEX1_2);
+    if (smooth && x + width <= PSX_VRAM_WIDTH && y + height <= PSX_VRAM_HEIGHT)
+        Push_GIF_Data(GS_SET_CLAMP(3, 3, x, x + width - 1, y, y + height - 1), GS_REG_CLAMP_2);
+    else
+        Push_GIF_Data(0, GS_REG_CLAMP_2);
     Push_GIF_Data(0, GS_REG_TEXFLUSH);
     Push_GIF_Data(0, GS_REG_DTHE);
     Push_GIF_Data(GS_SET_PRIM(6, 0, 1, 0, 0, 0, 0, 1, 0), GS_REG_PRIM);
@@ -474,7 +479,7 @@ static void present_buffered_scanout(void)
     Prim_FlushBatch();
     const unsigned base = reserve_back_buffer(GS_PACKED_BYTES / 2);
 #if GAME_OUTPUT_480P || GAME_OSD
-    if (SCANOUT_IS_480P() && width != output_width)
+    if (SCANOUT_IS_480P() && (width != output_width || SCANOUT_FILTER_SMOOTH()))
         scale_display_rect(x, y, width, height, base, output_width);
     else
 #endif
@@ -636,6 +641,16 @@ void scanout_set_hud_enabled(int enable)
     if (!scanout_hud_enabled)
         hud.span_count = 0;
     packed_hud_revision = ~hud.revision;
+}
+
+void scanout_set_filter(int smooth)
+{
+    int want = smooth ? 1 : 0;
+    if (scanout_filter == want)
+        return;
+    scanout_filter = want;
+    last_generation = ~vram_gen_counter;
+    gs_update_display();
 }
 
 void scanout_set_progressive(int enable_480p)

@@ -1,5 +1,6 @@
 /* PS1 7-channel DMA controller (0x1F801080..0x1F8010FF) */
 #include <stdint.h>
+#include <string.h>
 #include "emotion.h"
 #include "jit-publish.h"
 #include "mdec.h"
@@ -74,20 +75,48 @@ int DMA_IsPending(void)
     return pending_ch >= 0;
 }
 
-static void run_cdrom_dma3(uint32_t madr, uint32_t bcr)
+static void run_cdrom_dma3(uint32_t madr, uint32_t bcr, uint32_t chcr)
 {
-    uint32_t words = bcr & 0xFFFFu;
-    uint32_t blocks = (bcr >> 16) & 0xFFFFu;
-    if (!words)  words = 1u;
-    if (!blocks) blocks = 1u;
+    uint32_t sync = (chcr >> 9) & 3u;
+    uint64_t words64;
+    if (sync == 0u) {
+        words64 = bcr & 0xFFFFu;
+        if (!words64) words64 = 0x10000u;
+    } else {
+        uint64_t bs = bcr & 0xFFFFu;
+        uint64_t bc = (bcr >> 16) & 0xFFFFu;
+        if (!bs) bs = 0x10000u;
+        if (!bc) bc = 0x10000u;
+        words64 = bs * bc;
+    }
+    if (words64 > PSX_RAM_SIZE / 4u)
+        words64 = PSX_RAM_SIZE / 4u;
+    uint32_t words = (uint32_t)words64;
+    uint32_t total = words * 4u;
+    uint32_t phys = madr & (PSX_RAM_SIZE - 4u);
 
-    uint32_t total = words * blocks * 4u;
-    uint32_t phys = madr & 0x1FFFFCu;
-    if (phys + total > PSX_RAM_SIZE)
-        total = PSX_RAM_SIZE - phys;
-
-    uint32_t got = CDROM_ReadDataFIFO(psx_ram + phys, total);
-    jit_invalidate_ram_range(phys, got);
+    if (!(chcr & 2u)) {
+        uint32_t first = total;
+        if (phys + first > PSX_RAM_SIZE)
+            first = PSX_RAM_SIZE - phys;
+        uint32_t got1 = CDROM_ReadDataFIFO(psx_ram + phys, first);
+        jit_invalidate_ram_range(phys, got1);
+        if (got1 == first && first < total) {
+            uint32_t rem = total - first;
+            uint32_t got2 = CDROM_ReadDataFIFO(psx_ram, rem);
+            jit_invalidate_ram_range(0u, got2);
+        }
+    } else {
+        uint32_t cur = phys;
+        for (uint32_t w = 0; w < words; ++w) {
+            uint8_t word_buf[4];
+            if (CDROM_ReadDataFIFO(word_buf, 4u) < 4u)
+                break;
+            memcpy(psx_ram + cur, word_buf, 4u);
+            jit_invalidate_ram_range(cur, 4u);
+            cur = (cur - 4u) & (PSX_RAM_SIZE - 4u);
+        }
+    }
 }
 
 static void run_otc_dma6(uint32_t madr, uint32_t bcr)
@@ -166,7 +195,7 @@ void DMA_Write(uint32_t addr, uint32_t data)
             case 0: MDEC_DMA0(channels[ch].madr, channels[ch].bcr, channels[ch].chcr); break;
             case 1: MDEC_DMA1(channels[ch].madr, channels[ch].bcr, channels[ch].chcr); break;
             case 2: stalled = GPU_DMA2(channels[ch].madr, channels[ch].bcr, channels[ch].chcr); break;
-            case 3: run_cdrom_dma3(channels[ch].madr, channels[ch].bcr); break;
+            case 3: run_cdrom_dma3(channels[ch].madr, channels[ch].bcr, channels[ch].chcr); break;
             case 4: SPU_DMA4(channels[ch].madr, channels[ch].bcr, channels[ch].chcr); break;
             case 6: run_otc_dma6(channels[ch].madr, channels[ch].bcr); break;
             default: break;

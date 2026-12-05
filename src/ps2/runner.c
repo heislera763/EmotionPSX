@@ -1287,6 +1287,7 @@ static void run_osd_menu(void)
     enum run_phase prev_phase = phase;
     phase = RUN_OSD;
 
+    Joystick_SilenceRumble();
     if (audio_ready)
         SPU_SetHostMute(1);
     osd_wait_release(REPORT_CHORD);
@@ -1294,7 +1295,9 @@ static void run_osd_menu(void)
     enum {
         ITEM_RESUME = 0,
         ITEM_SWAP,
+        ITEM_PAD,
         ITEM_VIDEO,
+        ITEM_FILTER,
         ITEM_HUD,
         ITEM_RESET,
 #if GAME_DISC_PICKER
@@ -1322,10 +1325,16 @@ static void run_osd_menu(void)
             osd_copy_text(v.title, sizeof v.title, "EmotionPSX ", EMOTION_VERSION);
             osd_copy_text(v.subtitle, sizeof v.subtitle, NULL,
                           path_basename(active_disc_path[0] ? active_disc_path : first_disc_path));
+            static const char *const pad_names[] = {"DualShock", "Analog", "Digital"};
+            unsigned pmode = (unsigned)SIO_GetPadProfile(0);
+            if (pmode > 2u) pmode = 0u;
             strcpy(v.rows[ITEM_RESUME], "Resume Game");
             strcpy(v.rows[ITEM_SWAP], "Swap Disc...");
+            snprintf(v.rows[ITEM_PAD], sizeof v.rows[ITEM_PAD], "Controller: %s", pad_names[pmode]);
             snprintf(v.rows[ITEM_VIDEO], sizeof v.rows[ITEM_VIDEO], "Video Mode: %s",
                      scanout_progressive ? "480p" : "480i");
+            snprintf(v.rows[ITEM_FILTER], sizeof v.rows[ITEM_FILTER], "Filter: %s",
+                     scanout_filter ? "Smooth" : "Sharp");
             snprintf(v.rows[ITEM_HUD], sizeof v.rows[ITEM_HUD], "FPS HUD: %s",
                      scanout_hud_enabled ? "On" : "Off");
             strcpy(v.rows[ITEM_RESET], "Reset PS1");
@@ -1376,8 +1385,16 @@ static void run_osd_menu(void)
                 }
                 prev = osd_poll_held();
                 dirty = 1;
+            } else if (sel == ITEM_PAD) {
+                enum psx_pad_profile next_p = (enum psx_pad_profile)(((unsigned)SIO_GetPadProfile(0) + 1u) % 3u);
+                SIO_SetPadProfile(0, next_p);
+                SIO_SetPadProfile(1, next_p);
+                dirty = 1;
             } else if (sel == ITEM_VIDEO) {
                 scanout_set_progressive(!scanout_progressive);
+                dirty = 1;
+            } else if (sel == ITEM_FILTER) {
+                scanout_set_filter(!scanout_filter);
                 dirty = 1;
             } else if (sel == ITEM_HUD) {
                 scanout_set_hud_enabled(!scanout_hud_enabled);
@@ -1637,6 +1654,12 @@ int main(int argc, char **argv)
         scanout_progressive = launch_cfg.output_480p;
     if (launch_cfg.fps_hud >= 0)
         scanout_hud_enabled = launch_cfg.fps_hud;
+    if (launch_cfg.smooth_filter >= 0)
+        scanout_filter = launch_cfg.smooth_filter;
+    if (launch_cfg.pad_profile >= 0 && launch_cfg.pad_profile <= 2) {
+        SIO_SetPadProfile(0, (enum psx_pad_profile)launch_cfg.pad_profile);
+        SIO_SetPadProfile(1, (enum psx_pad_profile)launch_cfg.pad_profile);
+    }
 #else
     (void)argc;
     (void)argv;
@@ -1766,6 +1789,7 @@ int main(int argc, char **argv)
             Emotion_Init();
 
             scanout_sync_stop();
+            Joystick_SilenceRumble();
             if (audio_ready)
                 SPU_SetHostMute(1);
             ISO_Close();

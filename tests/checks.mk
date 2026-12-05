@@ -9,7 +9,7 @@ IOP_DIR  = $(ROOT_DIR)/iop
 CHECKS = check-scheduler check-cd-fifo check-mdec-dma check-dma-lanes check-spu-clock \
 	check-iso-path check-iso-readahead check-counter-wait check-memorycard check-gte \
 	check-raster-clock check-raster-hblank check-pcm-submit check-pcm-rate check-packed-rgb \
-	check-frametime-hud check-launch-args check-osd
+	check-frametime-hud check-launch-args check-osd check-dualshock
 
 .PHONY: check
 check: $(CHECKS)
@@ -65,3 +65,6 @@ check-launch-args: $(TESTS)/check-launch-args.c $(SRC_PS2)/launch-args.c $(SRC_P
 
 check-osd: $(TESTS)/check-osd.c $(SRC_GPU)/osd.c $(SRC_GPU)/osd.h
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -I$(SRC_GPU) $(filter %.c,$^) -o $@
+
+check-dualshock: $(SRC_CORE)/sio.c $(SRC_CORE)/scheduler.c $(TESTS)/check-dualshock.c
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -I$(ROOT_DIR)/include -I$(SRC_CORE) -I$(SRC_JIT) -I$(SRC_PS2) -DDYNAREC_H $(filter %.c,$^) -o $@

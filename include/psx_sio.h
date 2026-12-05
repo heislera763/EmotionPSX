@@ -19,4 +19,9 @@ extern int               sio_irq_pending;
 extern int               sio_ack_latch;
 extern volatile uint64_t sio_irq_delay_cycle;
 
+#include "joystick.h"
+void SIO_SetPadProfile(int port, enum psx_pad_profile profile);
+enum psx_pad_profile SIO_GetPadProfile(int port);
+void SIO_ResetPads(void);
+
 #endif /* EMOTION_PSX_SIO_H */

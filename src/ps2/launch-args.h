@@ -20,6 +20,8 @@ struct launch_args {
     int  disc_index;  /* 1-based initial disc index for .m3u playlists (default 1) */
     int  output_480p; /* -1 = build default, 0 = 480i, 1 = 480p */
     int  fps_hud;     /* -1 = build default, 0 = off,  1 = on   */
+    int  pad_profile; /* -1 = default DualShock, 0 = DualShock, 1 = Analog, 2 = Digital */
+    int  smooth_filter; /* -1 = default Sharp, 0 = Sharp, 1 = Smooth */
     int  auto_vmc;    /* 1 = auto-assign <dev>/VMC/<SERIAL>_0.mcr if card1 empty */
 };
 

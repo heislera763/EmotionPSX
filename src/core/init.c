@@ -6,6 +6,7 @@
 #include "iso_image.h"
 #include "mdec.h"
 #include "memorycard.h"
+#include "psx_sio.h"
 
 extern char        psx_exe_filename_buf[];
 extern const char *psx_exe_filename;
@@ -25,6 +26,7 @@ void Emotion_Init(void)
     CDROM_Init();
     MDEC_Init();
     MCD_Init();
+    SIO_ResetPads();
 
     if (psx_host_argc > 0 && psx_host_args)
         PSX_SetArgs(psx_host_args, psx_host_argc);

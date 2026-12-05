@@ -41,7 +41,8 @@ EmotionPSX is built around three core ideas:
 - **Self-Contained exFAT Internal HDD ELF:** Embedded internal ATA/BDM drivers, writable FatFs virtual memory card driver, audio IRX, and OSD font in one binary.
 - **Multi-Disc `.m3u` Playlists & Instant Swapping:** Supports merged single-`.bin` + `.cue` discs, multi-track Redump `.cue`/`.bin` rips, and standard `.m3u` multi-disc playlists with 1-click swapping inside the in-game overlay.
 - **Automatic Per-Game Virtual Memory Cards:** Automatically extracts the canonical Sony Game ID (`XXXX_NNN.NN`) from `SYSTEM.CNF` and creates/mounts a standard 128 KiB raw PS1 card at `mass0:/VMC/<GAME_ID>_0.mcr` (anchored to Disc 1 across all discs in an `.m3u` playlist).
-- **Live Video & Utility Controls:** Toggle `480p`/`480i` output, toggle the frametime/FPS HUD, swap discs, soft-reset, switch games, or exit cleanly back to OPL (`mc0:/BOOT/IGR.ELF`) from the in-game overlay.
+- **Full DualShock Analog, Rumble & 2-Player Support:** Byte-accurate SCPH-1200 DualShock emulation on Ports 1 and 2 with analog sticks, dual-motor vibration, live Port 2 detection, and an in-game controller mode toggle (`DualShock` / `Analog` / `Digital`).
+- **Live Video & Utility Controls:** Toggle `480p`/`480i` output, opt-in GS hardware bilinear smoothing (`Filter: Sharp` / `Smooth`, default `Sharp`), frametime/FPS HUD, controller mode, disc swapping, soft reset, game switching, or clean return to OPL (`mc0:/BOOT/IGR.ELF`) from the in-game overlay.
 - **OPL & Frontend Ready:** Works out-of-the-box under OPL `APPS` (`title.cfg` with or without `argv1=`) and exposes a clean CLI contract for native frontend integration.
 
 ## Compatibility
@@ -116,7 +117,7 @@ Create a `/PS1/` directory on the root of your exFAT drive with **one folder per
   - `Circle`: Parent folder
   - `L1` / `R1`: Page up / down
   - `Start`: Exit to OPL (`mc0:/BOOT/IGR.ELF`)
-- **In-Game Overlay:** Press **`L1 + R1 + Select + Start`** (Resume, Swap Disc, Video Mode `480p`/`480i`, FPS HUD, Reset PS1, Switch Game, Exit to OPL).
+- **In-Game Overlay:** Press **`L1 + R1 + Select + Start`** (Resume, Swap Disc, Video Mode `480p`/`480i`, Filter `Sharp`/`Smooth`, Controller `DualShock`/`Analog`/`Digital`, FPS HUD, Reset PS1, Switch Game, Exit to OPL).
 
 ### Frontend CLI Contract
 
@@ -128,6 +129,8 @@ EMOTIONPSX.ELF <path.cue | path.m3u | path.bin>
   [--card2 <path.mcr | none>]   # Optional Slot 2 VMC
   [--no-auto-vmc]               # Disable automatic Slot 1 VMC creation
   [--output 480p|480i]          # Initial video output mode (also --480p / --480i)
+  [--filter sharp|smooth]       # 480p scanout filter (default: sharp; smooth uses GS bilinear)
+  [--pad dualshock|analog|digital] # Controller mode (default: dualshock)
   [--fps-hud | --no-fps-hud]    # Initial FPS HUD state
   [--return-elf <path.elf>]     # Return-to-OPL target (default: mc0:/BOOT/IGR.ELF)
 ```
@@ -137,7 +140,7 @@ EMOTIONPSX.ELF <path.cue | path.m3u | path.bin>
 Requires [PS2DEV](https://github.com/ps2dev/ps2dev) (`mips64r5900el-ps2-elf-gcc`, `mipsel-none-elf-gcc`, `ps2sdk`), PS2SDK FatFs sources (`PS2SDKSRC`), and a patched [OpenBIOS](https://github.com/pcsx-redux/nugget) ROM (`OPENBIOS_BIN`).
 
 ```bash
-# Run host unit tests (18 suites)
+# Run host unit tests (19 suites)
 scripts/build.sh --check
 
 # Build patched OpenBIOS ROM

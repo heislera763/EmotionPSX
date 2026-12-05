@@ -27,10 +27,26 @@ void CDROM_Write(uint32_t a, uint32_t v)
     assert(cd_write && cd_count < 4 && a == cd_start + cd_count * cd_beat * cd_step);
     assert(v == 0x10u + cd_beat * cd_count++);
 }
+static int cd_fifo_mode;
+static unsigned cd_fifo_calls;
+static uint32_t cd_fifo_bytes;
+static uint32_t cd_fifo_word_seq;
 uint32_t CDROM_ReadDataFIFO(uint8_t *d, uint32_t n)
 {
-    assert(d == dma_buffer + 64 && n == 16);
-    return 12;
+    ++cd_fifo_calls;
+    cd_fifo_bytes += n;
+    if (cd_fifo_mode == 0) {
+        assert(d == dma_buffer + 64 && n == 16);
+        return 12;
+    }
+    for (uint32_t off = 0; off + 4u <= n; off += 4u) {
+        uint32_t v = 0xA5000000u | cd_fifo_word_seq++;
+        d[off + 0] = (uint8_t)(v & 0xFFu);
+        d[off + 1] = (uint8_t)((v >> 8) & 0xFFu);
+        d[off + 2] = (uint8_t)((v >> 16) & 0xFFu);
+        d[off + 3] = (uint8_t)((v >> 24) & 0xFFu);
+    }
+    return n;
 }
 void jit_invalidate_ram_range(unsigned start, unsigned bytes)
 {
@@ -57,6 +73,17 @@ void Joystick_GetPSXDigitalResponse(int port, int slot, uint8_t response[3])
     response[1] = 0xf7;
     response[2] = 0xff;
 }
+void Joystick_GetPSXPadState(int port, int slot, struct psx_pad_state *out)
+{
+    assert(Joystick_IsConnected(port, slot));
+    out->buttons = 0xfff7;
+    out->rx = out->ry = out->lx = out->ly = 0x80;
+}
+void Joystick_SetRumble(int port, int slot, uint8_t s, uint8_t l)
+{
+    (void)port; (void)slot; (void)s; (void)l;
+}
+void Joystick_SilenceRumble(void) {}
 void MCD_Reset(int slot) { UNEXPECTED(); }
 uint8_t MCD_Tick(int slot, uint8_t tx) { UNEXPECTED(); return 0xff; }
 int MCD_IsIdle(int slot) { UNEXPECTED(); return 1; }
@@ -372,6 +399,7 @@ int main(void)
     assert(SIO_Read(data) == 0xff);
     global_cycles += 100;
     WriteHardware(i_stat, ~irq, 4);
+    SIO_SetPadProfile(0, PSX_PAD_DIGITAL);
     SIO_Write(ctrl, 0x1013, 2);
     SIO_Write(data, 0x43, 1); /* DualShock configuration probe on a digital pad. */
     assert(SIO_Read(data) == 0x41);
@@ -404,6 +432,58 @@ int main(void)
     assert(SIO_Read(stat) & ack);
     --cpu.cycles_left;
     assert(!(SIO_Read(stat) & ack));
+    SIO_SetPadProfile(0, PSX_PAD_DUALSHOCK);
     check_spu_dma_clock();
+
+    /* DMA3 SyncMode 0 ignores stale upper 16 bits of BCR, SyncMode 1 uses BS*BC,
+     * BS=0 means 0x10000 words, and transfers wrap at the 2 MiB RAM boundary. */
+    WriteHardware(dpcr, ReadHardware(dpcr) | (1u << 15), 4);
+    cd_fifo_mode = 1;
+    cd_fifo_calls = 0; cd_fifo_bytes = 0; cd_fifo_word_seq = 1;
+    dma_words[20] = 0xDEADBEEFu;
+    WriteHardware(0x1f8010b0, 64, 4);
+    WriteHardware(0x1f8010b4, 0x00FF0004u, 4); /* Stale high half must be ignored in SyncMode 0 */
+    WriteHardware(0x1f8010b8, 0x11000000u, 4);
+    assert(cd_fifo_calls == 1 && cd_fifo_bytes == 16);
+    assert(dma_words[16] == 0xA5000001u && dma_words[19] == 0xA5000004u);
+    assert(dma_words[20] == 0xDEADBEEFu);
+    assert(invalidated_address == 64 && invalidated_bytes == 16);
+
+    /* SyncMode 0 BS=0 -> 65536 words (256 KiB), ignoring stale high half */
+    cd_fifo_calls = 0; cd_fifo_bytes = 0; cd_fifo_word_seq = 0;
+    WriteHardware(0x1f8010b0, 0, 4);
+    WriteHardware(0x1f8010b4, 0x00020000u, 4);
+    WriteHardware(0x1f8010b8, 0x11000000u, 4);
+    assert(cd_fifo_calls == 1 && cd_fifo_bytes == 0x40000u);
+    assert(invalidated_address == 0 && invalidated_bytes == 0x40000u);
+
+    /* SyncMode 1 uses BS * BC */
+    cd_fifo_calls = 0; cd_fifo_bytes = 0; cd_fifo_word_seq = 10;
+    WriteHardware(0x1f8010b0, 128, 4);
+    WriteHardware(0x1f8010b4, 0x00030004u, 4);
+    WriteHardware(0x1f8010b8, 0x01000200u, 4);
+    assert(cd_fifo_calls == 1 && cd_fifo_bytes == 48);
+    assert(dma_words[32] == 0xA500000Au && dma_words[43] == 0xA5000015u);
+
+    /* 2 MiB wrap split (8 bytes at end of RAM + 8 bytes at 0) */
+    cd_fifo_calls = 0; cd_fifo_bytes = 0; cd_fifo_word_seq = 100;
+    WriteHardware(0x1f8010b0, PSX_RAM_SIZE - 8u, 4);
+    WriteHardware(0x1f8010b4, 0x00010004u, 4);
+    WriteHardware(0x1f8010b8, 0x11000000u, 4);
+    assert(cd_fifo_calls == 2 && cd_fifo_bytes == 16);
+    assert(dma_words[PSX_RAM_SIZE / 4 - 2] == 0xA5000064u);
+    assert(dma_words[PSX_RAM_SIZE / 4 - 1] == 0xA5000065u);
+    assert(dma_words[0] == 0xA5000066u && dma_words[1] == 0xA5000067u);
+    assert(invalidated_address == 0 && invalidated_bytes == 8);
+
+    /* Backward step wraps across 0 to top of RAM */
+    cd_fifo_calls = 0; cd_fifo_bytes = 0; cd_fifo_word_seq = 200;
+    WriteHardware(0x1f8010b0, 4u, 4);
+    WriteHardware(0x1f8010b4, 3u, 4);
+    WriteHardware(0x1f8010b8, 0x11000002u, 4);
+    assert(cd_fifo_calls == 3 && cd_fifo_bytes == 12);
+    assert(dma_words[1] == 0xA50000C8u);
+    assert(dma_words[0] == 0xA50000C9u);
+    assert(dma_words[PSX_RAM_SIZE / 4 - 1] == 0xA50000CAu);
     return 0;
 }

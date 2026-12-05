@@ -31,21 +31,27 @@ enum { PSX_DISPLAY_RGB24 = 1 << 21 };
 #include "osd.h"
 extern int scanout_progressive;
 extern int scanout_hud_enabled;
-#define SCANOUT_IS_480P() (scanout_progressive)
-#define SCANOUT_HUD_ON()  (scanout_hud_enabled)
+extern int scanout_filter;
+#define SCANOUT_IS_480P()       (scanout_progressive)
+#define SCANOUT_HUD_ON()        (scanout_hud_enabled)
+#define SCANOUT_FILTER_SMOOTH() (scanout_filter)
 void scanout_set_progressive(int enable_480p);
 void scanout_set_hud_enabled(int enable);
+void scanout_set_filter(int smooth);
 void scanout_set_osd(const struct osd_view *view);
 void scanout_present_osd_frame(void);
 #else
 #define SCANOUT_IS_480P() (GAME_OUTPUT_480P)
-#define SCANOUT_HUD_ON()  (GAME_FPS_HUD)
+#define SCANOUT_HUD_ON()        (GAME_FPS_HUD)
+#define SCANOUT_FILTER_SMOOTH() (0)
 #endif
 
 #if GAME_OUTPUT_480P || GAME_OSD
 /* Use the same active width for the GS sprite and packed RGB upload. */
 static inline unsigned progressive_scanout_width(unsigned width, int rows)
 {
+    if (SCANOUT_FILTER_SMOOTH() && rows > 0 && rows <= 512 && width < 640)
+        return 640;
     if ((width == 368 || width == 512) && rows > 0 && rows <= 512)
         return 640;
     return width;

@@ -171,8 +171,8 @@ void jit_note_ram_code(unsigned pc, unsigned bytes)
         const unsigned word = ((start + off) & (PSX_RAM_SIZE - 1u)) >> 2;
         uint8_t *cnt = &jit_ram_code_words[word];
         const unsigned page = word / JIT_L2_ENTRIES;
-        if (jit_store_window_active && *cnt == 0) {
-            if (++store_window_watched_words[page] == 1)
+        if (*cnt == 0) {
+            if (++store_window_watched_words[page] == 1 && jit_store_window_active)
                 store_window_set_writable(page, 0);
         }
         if (*cnt < UINT8_MAX)
@@ -196,8 +196,9 @@ static void forget_ram_range(uint32_t pc, unsigned bytes)
         const unsigned page = word / JIT_L2_ENTRIES;
         if (*cnt && *cnt < UINT8_MAX) {
             --*cnt;
-            if (jit_store_window_active && *cnt == 0) {
-                if (store_window_watched_words[page] && --store_window_watched_words[page] == 0)
+            if (*cnt == 0) {
+                if (store_window_watched_words[page] && --store_window_watched_words[page] == 0 &&
+                    jit_store_window_active)
                     store_window_set_writable(page, 1);
             }
         }
@@ -261,6 +262,15 @@ void jit_invalidate_ram_range(unsigned start, unsigned bytes)
     if (!bytes || start >= PSX_RAM_SIZE)
         return;
     const unsigned end = start + (bytes < PSX_RAM_SIZE - start ? bytes : PSX_RAM_SIZE - start);
+    unsigned any_code = 0;
+    for (unsigned p = start >> 12; p <= (end - 1u) >> 12; ++p) {
+        if (store_window_watched_words[p]) {
+            any_code = 1;
+            break;
+        }
+    }
+    if (!any_code)
+        return;
     int retired = retire_overlapping_primary(start, end);
     if (wrapped_ram_blocks && start < jit_max_guest_block_bytes)
         retired |= retire_overlapping_primary(PSX_RAM_SIZE + start, PSX_RAM_SIZE + end);

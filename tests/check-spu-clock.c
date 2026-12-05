@@ -475,5 +475,24 @@ int main(void)
     SPU_Shutdown();
     puts("SPU clamps the summed mix before signed master gain.");
     check_voice_output_control();
+
+    /* Half-block IRQ9: IRQA has 8-byte granularity while voice fetches 16-byte
+     * ADPCM blocks, so IRQA at +0 or +8 inside the fetched block must fire IRQ9,
+     * while +16 (next block) waits until the second block fetch. */
+    for (unsigned half = 0; half < 2; ++half) {
+        Sched_Init();
+        SPU_Init();
+        interrupts = 0;
+        SPU_WriteReg(2, 0x1000);
+        SPU_WriteReg(3, 0x0200);
+        SPU_WriteReg(0xd2, (uint16_t)(0x0200 + half)); /* +0 or +8 bytes */
+        SPU_WriteReg(0xd5, 0x8040);
+        SPU_WriteReg(0xc4, 1);
+        global_cycles = 768;
+        assert(SPU_ReadReg(0xd7) & 0x0040);
+        assert(interrupts == 1);
+        SPU_Shutdown();
+    }
+    puts("SPU voice IRQ9 matches both 8-byte halves of a 16-byte ADPCM block.");
     return 0;
 }

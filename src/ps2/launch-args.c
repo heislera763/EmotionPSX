@@ -67,6 +67,8 @@ void launch_args_init(struct launch_args *args)
     args->disc_index = 1;
     args->output_480p = -1;
     args->fps_hud = -1;
+    args->pad_profile = -1;
+    args->smooth_filter = -1;
     args->auto_vmc = 1;
 }
 
@@ -179,6 +181,18 @@ void launch_args_parse(struct launch_args *args, int argc, char *const argv[],
             args->fps_hud = 1;
         } else if (strcmp(a, "--no-fps-hud") == 0) {
             args->fps_hud = 0;
+        } else if ((val = match_flag_val(a, "--pad", &i, argc, argv)) != NULL) {
+            if (eq_ci(val, "dualshock"))
+                args->pad_profile = 0;
+            else if (eq_ci(val, "analog"))
+                args->pad_profile = 1;
+            else if (eq_ci(val, "digital"))
+                args->pad_profile = 2;
+        } else if ((val = match_flag_val(a, "--filter", &i, argc, argv)) != NULL) {
+            if (eq_ci(val, "smooth") || eq_ci(val, "bilinear"))
+                args->smooth_filter = 1;
+            else if (eq_ci(val, "sharp") || eq_ci(val, "nearest"))
+                args->smooth_filter = 0;
         } else if (a[0] != '-' && !args->disc_path[0]) {
             /* Bare positional path (e.g. OPL APPS title.cfg argv1=...) */
             launch_args_normalize_path(a, default_device, args->disc_path, sizeof args->disc_path);

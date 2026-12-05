@@ -75,7 +75,7 @@ static inline int fault_addr(uint32_t addr, uint32_t code)
     return 0;
 }
 
-int run_interpreter_chain(uint64_t deadline)
+static int run_interpreter_impl(uint64_t deadline, int stop_on_isc_clear)
 {
     while (global_cycles < deadline || branch_state != 0) {
         if (__builtin_expect(!binary_loaded &&
@@ -335,8 +335,20 @@ int run_interpreter_chain(uint64_t deadline)
             branch_state = 0;
             return 0;
         }
+        if (stop_on_isc_clear && !(cpu.cop0[PSX_COP0_SR] & (1u << 16)) && branch_state == 0)
+            return 0;
         if (global_cycles >= sched_cached_earliest && branch_state == 0)
             return 0;
     }
     return 0;
+}
+
+int run_interpreter_chain(uint64_t deadline)
+{
+    return run_interpreter_impl(deadline, 0);
+}
+
+int run_interpreter_isc(uint64_t deadline)
+{
+    return run_interpreter_impl(deadline, 1);
 }

@@ -66,7 +66,6 @@ uint64_t hblank_slip_cycles, max_hblank_slip;
 uint32_t hblank_slips, jit_negative_cycle_deltas;
 int binary_loaded;
 
-static int jit_cache_flush_deferred;
 static uint32_t hblank_scanline;
 static uint32_t raster_field_lines;
 static uint32_t raster_pal_mode, raster_interlace, raster_odd_field;
@@ -97,13 +96,12 @@ void dynarec_print_stats(void) {}
  * ================================================================ */
 int jit_mtc0_sr_helper(uint32_t val)
 {
-    /* Toggling SR.IsC (bit 16) changes whether stores isolate cache.
-     * Defer a full code-cache flush until the current chain returns to C. */
+    /* Toggling SR.IsC (bit 16) exits the compiled block cleanly so run_jit_chain
+     * executes isolated-cache code (e.g. BIOS FlushCache) in the interpreter
+     * while keeping the entire JIT code cache warm. */
     int isc_changed = ((val ^ cpu.cop0[PSX_COP0_SR]) & (1u << 16)) != 0;
-    if (isc_changed) {
-        jit_cache_flush_deferred = 1;
+    if (isc_changed)
         cpu.cycles_left = 0;
-    }
     cpu.cop0[PSX_COP0_SR] = val;
     cpu.irq_pending_fast = cpu.irq_pending & (val & 1u);
     return isc_changed;
@@ -327,7 +325,6 @@ void Init_Dynarec(void)
 {
     jit_reset_pending_links();
     jit_clear_deopts();
-    jit_cache_flush_deferred = 0;
 
     code_buffer = (uint32_t *)memalign(64, CODE_BUFFER_SIZE);
     block_node_pool = (BlockEntry *)memalign(64, BLOCK_NODE_POOL_SIZE * sizeof(BlockEntry));
@@ -597,6 +594,18 @@ int run_jit_chain(uint64_t deadline)
         return RUN_RES_NORMAL;
     }
 
+    if (__builtin_expect(cpu.cop0[PSX_COP0_SR] & (1u << 16), 0)) {
+        enum cost scope = profile_switch(COST_EXEC);
+        run_interpreter_isc(deadline);
+        profile_switch(scope);
+        if (cpu.load_commit_reg) {
+            if (cpu.load_commit_reg != cpu.load_delay_reg)
+                cpu.regs[cpu.load_commit_reg] = cpu.load_commit_val;
+            cpu.load_commit_reg = 0;
+        }
+        return RUN_RES_NORMAL;
+    }
+
     if (__builtin_expect(cpu.load_delay_reg, 0) && !commit_unobserved_load(pc)) {
         enum cost scope = profile_switch(COST_EXEC);
         run_interpreter_chain(global_cycles + 1);
@@ -669,11 +678,6 @@ int run_jit_chain(uint64_t deadline)
     profile_switch(scope);
     psx_block_exception = 0;
     jit_chain_origin_cycle = 0;
-
-    if (__builtin_expect(jit_cache_flush_deferred, 0)) {
-        jit_cache_flush_deferred = 0;
-        jit_flush_code_cache();
-    }
 
 #if defined(EE_GAME_RUNNER) && GAME_CHAIN_PROFILE
     int aborted = cpu.block_aborted;
