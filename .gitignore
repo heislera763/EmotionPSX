@@ -1,0 +1,51 @@
+# Build artifacts
+build*/
+dist/
+*.o
+*.elf
+*.irx
+*.map
+*.bin
+*.a
+
+# Logs and debug files
+run.log
+*.log
+
+# System files
+.DS_Store
+Thumbs.db
+
+# VS Code / IDE settings (optional but common)
+.vscode/
+.history/
+
+# Test binaries and data
+test.exe
+tests/*
+!tests/checks.mk
+!tests/check-*.c
+!tests/ps2/
+!tests/jit/
+!tests/playground_gpu/
+!tests/gte_playground/
+isos/*
+!isos/.keepme
+
+# Analysis files (not tracked)
+jit_optimization_analysis.md
+gpu_audit.md.resolved
+docs/crash_profile_analysis.md
+docs/gpu_optimization_plan.md
+docs/vu0_micro_analysis.md
+
+# Temporary working documents (emulator analysis, scratch notes)
+.tmp/
+out.txt
+*.ELF
+*.IRX
+*.iso
+*.cue
+*.chd
+*.mcd
+__pycache__/

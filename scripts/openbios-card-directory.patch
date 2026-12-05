@@ -1,0 +1,49 @@
+diff --git a/openbios/card/device.c b/openbios/card/device.c
+index 6449e12c..498d2aee 100644
+--- a/openbios/card/device.c
++++ b/openbios/card/device.c
+@@ -35,7 +35,7 @@ SOFTWARE.
+ #include "openbios/kernel/libcmisc.h"
+ #include "openbios/sio0/card.h"
+ 
+-static char s_findFilePattern[20];
++static char s_findFilePattern[21];
+ static int s_buNextFileIndex;
+ 
+ static int patternMatch(const char *filename, const char *pattern) {
+@@ -514,22 +514,21 @@ struct DirEntry *dev_bu_firstFile(struct File *file, const char *filename, struc
+ 
+     mcResetStatus();
+     if (!buDevInit(deviceId)) return NULL;
+-    for (unsigned i = 0; i < 19; i++) s_findFilePattern[i] = '?';
+-    if (strlen(filename) == 0) {
+-        s_findFilePattern[19] = 0;
+-    } else {
+-        char *out = s_findFilePattern;
+-        char c;
+-        while ((c = *filename++)) {
+-            if (c == '*') break;
+-            *out++ = c;
+-        }
+-        if (c == '*') {
+-            char *end = s_findFilePattern + 20;
+-            while (out < end) *out++ = '?';
++    /* An empty path enumerates the directory. PS1 file names can use
++     * every one of the twenty on-card bytes. */
++    unsigned length = 0;
++    while (filename[length] && filename[length] != '*') {
++        if (length == sizeof(s_findFilePattern) - 1) {
++            file->errno = PSXENOENT;
++            return NULL;
+         }
+-        *out = 0;
++        s_findFilePattern[length] = filename[length];
++        ++length;
+     }
++    if (!length || filename[length] == '*')
++        while (length < sizeof(s_findFilePattern) - 1)
++            s_findFilePattern[length++] = '?';
++    s_findFilePattern[length] = 0;
+     s_buNextFileIndex = -1;
+     return dev_bu_nextFile(file, entry);
+ }

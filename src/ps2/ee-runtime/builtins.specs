@@ -1,0 +1,2 @@
+*libgcc:
+-lemotion-builtins

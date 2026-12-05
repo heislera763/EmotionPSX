@@ -1,0 +1,92 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version tag (e.g. v1.0.0); defaults to VERSION file'
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: ubuntu-latest
+    env:
+      PS2SDK_REV: 37a871c4b1def9489bea6bc16439095fa9edd355
+      FATFS_REV: 18cc3d9e07473a6aa3d783a66224b243a7b4974c
+      NUGGET_REV: c51f16e6ca6eb074be9f6a47de9a797da94701d0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine release version
+        id: ver
+        run: |
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            v="${{ github.ref_name }}"
+          elif [[ -n "${{ inputs.version }}" ]]; then
+            v="${{ inputs.version }}"
+          else
+            v="v$(tr -d '[:space:]' < VERSION)"
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Run host unit tests (18 suites)
+        run: scripts/build.sh --check
+
+      - name: Fetch pinned OpenBIOS & PS2SDK FatFs sources
+        run: |
+          mkdir -p "$RUNNER_TEMP/deps"
+          git clone --filter=blob:none https://github.com/pcsx-redux/nugget.git "$RUNNER_TEMP/deps/nugget"
+          git -C "$RUNNER_TEMP/deps/nugget" checkout "$NUGGET_REV"
+          git clone --filter=blob:none https://github.com/ps2dev/ps2sdk.git "$RUNNER_TEMP/deps/ps2sdk"
+          git -C "$RUNNER_TEMP/deps/ps2sdk" checkout "$PS2SDK_REV"
+          mkdir -p "$RUNNER_TEMP/deps/ps2sdk/common/external_deps"
+          git clone --filter=blob:none https://github.com/fjtrujy/FatFs.git "$RUNNER_TEMP/deps/ps2sdk/common/external_deps/fatfs"
+          git -C "$RUNNER_TEMP/deps/ps2sdk/common/external_deps/fatfs" checkout "$FATFS_REV"
+
+      - name: Build OpenBIOS and versioned PS2 exFAT release ELF
+        run: |
+          mkdir -p dist
+          docker run --rm \
+            -v "$PWD:/work" \
+            -v "$RUNNER_TEMP/deps:/deps" \
+            -w /work \
+            -e "EMOTION_VERSION=${{ steps.ver.outputs.version }}" \
+            ps2dev/ps2dev:latest \
+            sh -ec '
+              apk add --no-cache bash coreutils gcc git make musl-dev patch zip >/dev/null
+              git config --global --add safe.directory /work
+              git config --global --add safe.directory /deps/nugget
+              bash /work/scripts/build-openbios.sh /deps/nugget /deps/openbios.bin
+              OPENBIOS_BIN=/deps/openbios.bin \
+              PS2SDKSRC=/deps/ps2sdk \
+              SKIP_CHECKS=1 \
+                bash /work/scripts/release.sh "$EMOTION_VERSION" /work/dist
+            '
+          ls -lh dist/
+          cat dist/SHA256SUMS.txt
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: EmotionPSX-${{ steps.ver.outputs.version }}
+          path: dist/*
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: EmotionPSX ${{ steps.ver.outputs.version }}
+          generate_release_notes: true
+          files: |
+            dist/EMOTIONPSX-*.ELF
+            dist/APP_EMOTIONPSX-*.zip
+            dist/title.cfg
+            dist/SHA256SUMS.txt
