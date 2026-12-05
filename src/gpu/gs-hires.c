@@ -69,7 +69,7 @@ static void emit_ctx2_sync_slot_to_vram(struct hires_slot *s)
     if (gif_buffer_end_safe - fast_gif_ptr <= 24)
         Flush_GIF();
 
-    Push_GIF_Tag(GIF_TAG_LO(18, 1, 0, 0, 0, 1), GIF_REG_AD);
+    Push_GIF_Tag(GIF_TAG_LO(19, 1, 0, 0, 0, 1), GIF_REG_AD);
     Push_GIF_Data(GS_SET_FRAME(0, PSX_VRAM_FBW, PSX_VRAM_PSM, 0), GS_REG_FRAME_2);
     Push_GIF_Data(GS_SET_ZBUF(0, 0, 1), GS_REG_ZBUF_2);
     Push_GIF_Data(GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 1), GS_REG_TEST_2);
@@ -89,6 +89,7 @@ static void emit_ctx2_sync_slot_to_vram(struct hires_slot *s)
     Push_GIF_Data(GS_SET_UV((unsigned)s->out_w << 4, (unsigned)s->out_h << 4), GS_REG_UV);
     Push_GIF_Data(GS_SET_XYZ((unsigned)(s->psx_x + s->psx_w) << 4,
                              (unsigned)(s->psx_y + s->psx_h) << 4, 0), GS_REG_XYZ2);
+    Push_GIF_Data(0, GS_REG_TEXFLUSH);
     Push_GIF_Data(GS_SET_DTHE(gs_state.dthe), GS_REG_DTHE);
     s->dirty_1x = 0;
     gs_state.last_cmd_key = -1;
@@ -358,10 +359,58 @@ int gs_hires_find_scanout_slot(int disp_x, int disp_y, int disp_w, int disp_h)
     return -1;
 }
 
+int gs_hires_promote_scanout_slot(int disp_x, int disp_y, int disp_w, int disp_h)
+{
+    if (!gs_hires_enabled)
+        return -1;
+    if (disp_x < 0 || disp_y < 0 ||
+        disp_x + disp_w > PSX_VRAM_WIDTH || disp_y + disp_h > PSX_VRAM_HEIGHT)
+        return -1;
+    int ow, oh, sxf, syf;
+    if (!hires_choose_scale(disp_w, disp_h, (int)disp_vres,
+                            (int)((gpu_stat & PSX_DISPLAY_RGB24) != 0),
+                            &ow, &oh, &sxf, &syf))
+        return -1;
+
+    Tex_Cache_ReserveScanout(GS_PACKED_BYTES);
+    int idx = hires_pick_promote_slot(&gs_hires, scanout_front_bank());
+    struct hires_slot *s = &gs_hires.slots[idx];
+    if (s->valid && s->dirty_1x)
+        emit_ctx2_sync_slot_to_vram(s);
+    if (gs_hires.active_slot == idx) {
+        gs_hires_bind_1x();
+        gs_hires_dirty_route = 1;
+    }
+    s->psx_x = disp_x;
+    s->psx_y = disp_y;
+    s->psx_w = disp_w;
+    s->psx_h = disp_h;
+    s->out_w = ow;
+    s->out_h = oh;
+    s->stride = ((unsigned)ow + 63u) & ~63u;
+    s->sx_fp4 = sxf;
+    s->sy_fp4 = syf;
+    s->valid = 1;
+    s->dirty_1x = 0;
+    emit_ctx2_blit_vram_to_slot(s, disp_x, disp_y, disp_w, disp_h);
+    hires_record_display_origin(&gs_hires, disp_x, disp_y);
+    return idx;
+}
+
+void gs_hires_sync_all_to_vram(void)
+{
+    for (int i = 0; i < HIRES_SLOTS; ++i) {
+        if (gs_hires.slots[i].valid && gs_hires.slots[i].dirty_1x)
+            emit_ctx2_sync_slot_to_vram(&gs_hires.slots[i]);
+    }
+}
+
 void gs_hires_invalidate_bank(unsigned base)
 {
     for (int i = 0; i < HIRES_SLOTS; ++i) {
         if (gs_hires.slots[i].base == base) {
+            if (gs_hires.slots[i].valid && gs_hires.slots[i].dirty_1x)
+                emit_ctx2_sync_slot_to_vram(&gs_hires.slots[i]);
             if (gs_hires.active_slot == i)
                 gs_hires_bind_1x();
             gs_hires.slots[i].valid = 0;

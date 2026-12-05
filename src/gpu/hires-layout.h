@@ -213,6 +213,19 @@ static inline int hires_find_or_pick_slot(const struct hires_tracker *t,
     return !t->slots[0].valid ? 0 : (!t->slots[1].valid ? 1 : 0);
 }
 
+/* Choose a bank for promoting an uncached eligible display buffer on scanout:
+ * prefer an invalid non-front bank, then any invalid bank (preserving a valid
+ * back buffer on 30fps double-buffered games), then the non-front bank. */
+static inline int hires_pick_promote_slot(const struct hires_tracker *t, int front_bank)
+{
+    int other = (front_bank == 0) ? 1 : 0;
+    if (!t->slots[other].valid)
+        return other;
+    if (front_bank >= 0 && front_bank < HIRES_SLOTS && !t->slots[front_bank].valid)
+        return front_bank;
+    return other;
+}
+
 static inline uint32_t hires_coord_fp4(int32_t psx_coord, int32_t scale_fp4)
 {
     int32_t g = psx_coord * scale_fp4 + (2048 << 4);

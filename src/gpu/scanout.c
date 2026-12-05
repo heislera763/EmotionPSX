@@ -521,8 +521,12 @@ static void present_buffered_scanout(void)
 
     Prim_FlushBatch();
 
-    /* Direct zero-copy presentation when an active 2x hi-res slot matches this display rect. */
+    /* Direct zero-copy presentation when an active 2x hi-res slot matches this display rect,
+     * or promote an uncached eligible display buffer into a hi-res slot so 30fps double-buffered
+     * games never evict their pending back buffer across repeated VBlanks. */
     int hr_slot = gs_hires_find_scanout_slot((int)x, (int)y, (int)width, height);
+    if (hr_slot < 0)
+        hr_slot = gs_hires_promote_scanout_slot((int)x, (int)y, (int)width, height);
     if (hr_slot >= 0) {
         const struct hires_slot *s = &gs_hires.slots[hr_slot];
         Tex_Cache_ReserveScanout(GS_PACKED_BYTES);
@@ -683,6 +687,7 @@ void present_packed_scanout(void)
     const unsigned bank_size = footprint > GS_PACKED_BYTES / 2 ? GS_LARGE_BANK : GS_PACKED_BYTES / 2;
     const unsigned base = reserve_back_buffer(bank_size);
     if (bank_size > GS_PACKED_BYTES / 2) {
+        gs_hires_sync_all_to_vram();
         gs_hires_bind_1x();
         hires_tracker_invalidate_all(&gs_hires);
     } else {

@@ -282,6 +282,8 @@ void gs_hires_on_vram_write(int x, int y, int w, int h);
 void gs_hires_on_fill_vram(int x, int y, int w, int h, uint32_t r, uint32_t g, uint32_t b);
 void gs_hires_sync_before_vram_read(int x, int y, int w, int h);
 int  gs_hires_find_scanout_slot(int disp_x, int disp_y, int disp_w, int disp_h);
+int  gs_hires_promote_scanout_slot(int disp_x, int disp_y, int disp_w, int disp_h);
+void gs_hires_sync_all_to_vram(void);
 void gs_hires_invalidate_bank(unsigned base);
 void gs_hires_blit_slot_to_bank(const struct hires_slot *s, unsigned dst_base, unsigned dst_stride);
 

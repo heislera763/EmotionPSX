@@ -67,6 +67,21 @@ static void test_double_buffer_and_sub_scissor(void)
     assert(rx == 0 && ry == 0); /* Letterboxed y=8..231 snaps to known origin (0,0)! */
     int s1 = hires_find_or_pick_slot(&t, rx, ry, 320, 240, 0, &is_new);
     assert(s1 == 1 && is_new == 1);
+
+    /* Promote slot selection: preserve a valid back buffer when promoting an uncached front buffer
+     * on 30fps double-buffered games (prevents ping-pong slot eviction). */
+    struct hires_tracker p;
+    hires_tracker_init(&p, 2555904u, 3211264u);
+    assert(hires_pick_promote_slot(&p, -1) == 0);
+    assert(hires_pick_promote_slot(&p, 0) == 1);
+    assert(hires_pick_promote_slot(&p, 1) == 0);
+    p.slots[1].valid = 1;
+    assert(hires_pick_promote_slot(&p, 0) == 0); /* Keep valid back buffer in slot 1! */
+    p.slots[1].valid = 0; p.slots[0].valid = 1;
+    assert(hires_pick_promote_slot(&p, 1) == 1); /* Keep valid back buffer in slot 0! */
+    p.slots[0].valid = 1; p.slots[1].valid = 1;
+    assert(hires_pick_promote_slot(&p, 0) == 1); /* Both valid: pick non-front bank. */
+    assert(hires_pick_promote_slot(&p, 1) == 0);
 }
 
 static void test_coords_and_intersections(void)

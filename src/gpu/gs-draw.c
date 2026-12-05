@@ -1064,8 +1064,17 @@ static __attribute__((noinline)) void emit_sprite(
     gs_tex_binding_t tex;
     if (__builtin_expect(!gs_tex_lookup_inline(tex_page_format, tex_page_x, tex_page_y, &tex), 0))
         gs_tex_resolve(tex_page_format, tex_page_x, tex_page_y, &tex);
-    if (__builtin_expect(gs_hires_enabled && !tex.is_csm2, 0))
-        gs_hires_sync_before_vram_read(tex_page_x, tex_page_y, 256, 256);
+    if (__builtin_expect(gs_hires_enabled && !tex.is_csm2, 0)) {
+        uint32_t su0 = uv_clut & 0xFFu;
+        uint32_t sv0 = (uv_clut >> 8) & 0xFFu;
+        if (!tex_flip_x && !tex_flip_y && !tex_win_mask_x && !tex_win_mask_y &&
+            su0 + (uint32_t)w <= 256u && sv0 + (uint32_t)h <= 256u) {
+            gs_hires_sync_before_vram_read(tex_page_x + (int)su0,
+                                           tex_page_y + (int)sv0, w, h);
+        } else {
+            gs_hires_sync_before_vram_read(tex_page_x, tex_page_y, 256, 256);
+        }
+    }
 
     uint64_t want_texclut = tex.is_csm2
         ? GS_SET_TEXCLUT(PSX_VRAM_FBW, (uv_clut >> 16) & 0x3Fu, (uv_clut >> 22) & 0x1FFu)
